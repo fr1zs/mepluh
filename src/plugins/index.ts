@@ -16,6 +16,7 @@ import screenshotZoom from "./screenshotZoom";
 import settings from "./settings";
 import startOnClips from "./startOnClips";
 import unlockSoundAlerts from "./unlockSoundAlerts";
+import videoZoom from "./videoZoom";
 import windowEffects from "./windowEffects";
 
 export const plugins: readonly PluginDefinition[] = [
@@ -30,6 +31,7 @@ export const plugins: readonly PluginDefinition[] = [
     windowEffects,
     richPresence,
     unlockSoundAlerts,
+    videoZoom,
     arrowSeek,
     screenshotZoom,
     desktopGameDetect,
