@@ -131,9 +131,9 @@ export const componentSources = {
     SelectValue: ["renderer-usePreviousValue", "s"],
     SelectContent: ["renderer-usePreviousValue", "n"],
     SelectItem: ["renderer-usePreviousValue", "i"],
-    Tabs: ["renderer-TabsRootContext", "t"],
-    TabsList: ["renderer-TabsRootContext", "r"],
-    TabsTrigger: ["renderer-TabsRootContext", "i"],
+    Tabs: ["renderer-getCssDimensions", "t"],
+    TabsList: ["renderer-getCssDimensions", "i"],
+    TabsTrigger: ["renderer-getCssDimensions", "a"],
     Dialog: ["renderer-DialogRootContext", "t"],
     DialogContent: ["renderer-DialogRootContext", "r"],
     DialogHeader: ["renderer-DialogRootContext", "o"],
@@ -161,22 +161,14 @@ const resolveFactory = async <T>(source: Source): Promise<T> => {
 
 const log = new Logger("medal-ui");
 
-export const unresolvedComponents: string[] = [];
-
-const missingComponent =
-    (label: string) =>
-    (): MedalNode | null =>
-        `[Mepluh: Medal component "${label}" could not be loaded]` as unknown as MedalNode;
-
 const resolveComponents = async (): Promise<MedalComponents> => {
     const entries = await Promise.all(
         Object.entries(componentSources).map(async ([key, source]) => {
             try {
                 return [key, await resolveSource(source)] as const;
             } catch (error) {
-                unresolvedComponents.push(key);
-                log.error(`Could not resolve ${key} (${source[0]}#${source[1]}). Medal was probably updated; run "bun run diagnose".`, error);
-                return [key, missingComponent(key)] as const;
+                log.error(`Could not resolve ${key} (${source[0]}#${source[1]})`, error);
+                return [key, () => null] as const;
             }
         })
     );
