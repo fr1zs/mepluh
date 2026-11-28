@@ -1,5 +1,403 @@
 import { definePlugin } from "@shared/plugin";
 
+const CONFIGURE_ID = "mepluh-desktop-game-detect-configure";
+const WARNING_ID = "mepluh-desktop-game-detect-warning";
+const SETTINGS_DOT_ID = "mepluh-desktop-game-detect-settings-dot";
+const CONFIGURED_STORAGE_KEY = "mepluh-desktop-game-detect-configured";
+const HIDE_BANNER_STORAGE_KEY = "mepluh-desktop-game-detect-hide-banner";
+const SETTINGS_EVENT_NAME = "mepluh:desktop-game-detect-settings";
+
+const ORANGE_STYLE = {
+    backgroundColor: "rgba(249, 115, 22, 0.16)",
+    borderColor: "rgba(249, 115, 22, 0.5)",
+    color: "#fb923c"
+} as const;
+
+const GREEN_STYLE = {
+    backgroundColor: "rgba(16, 185, 129, 0.16)",
+    borderColor: "rgba(16, 185, 129, 0.45)",
+    color: "#34d399"
+} as const;
+
+const WARNING_HTML = [
+    "<div><strong>For DesktopGameDetect to work properly:</strong></div>",
+    "<div>• Select a monitor under &quot;Monitor Selection&quot;</div>",
+    "<div>• Turn <strong>ON</strong> &quot;Screen Recording On App Start&quot;</div>",
+    "<div>• Turn <strong>OFF</strong> &quot;Switch To Game Recording On Game Launch&quot;</div>",
+    "<div>(This makes Medal desktop record instead of game record, plus categorizing under the running game)</div>"
+].join("");
+
+const CONFIGURED_HTML = "<div><strong>DesktopGameDetect is configured.</strong></div>";
+
+interface DetectedSettings {
+    readonly monitorSelected: boolean;
+    readonly monitorValue: string;
+    readonly appStartOn: boolean;
+    readonly switchOnGameLaunchOff: boolean;
+}
+
+type UiState = "configured" | "unconfigured";
+
+let rafId: number | undefined;
+let currentState: UiState = "unconfigured";
+let latestAutoSettings: DetectedSettings | null = null;
+
+const applyStyle = (el: HTMLElement, style: Record<string, string>): void => {
+    for (const [key, value] of Object.entries(style)) {
+        if ((el.style as unknown as Record<string, string>)[key] !== value) {
+            (el.style as unknown as Record<string, string>)[key] = value;
+        }
+    }
+};
+
+const readSavedConfigured = (): boolean => {
+    try {
+        return window.localStorage?.getItem(CONFIGURED_STORAGE_KEY) === "1";
+    } catch {
+        return false;
+    }
+};
+
+const writeSavedConfigured = (value: boolean): void => {
+    try {
+        if (value) {
+            window.localStorage?.setItem(CONFIGURED_STORAGE_KEY, "1");
+        } else {
+            window.localStorage?.removeItem(CONFIGURED_STORAGE_KEY);
+        }
+    } catch {
+        // Ignore storage restrictions
+    }
+};
+
+const readHideBanner = (): boolean => {
+    try {
+        return window.localStorage?.getItem(HIDE_BANNER_STORAGE_KEY) === "1";
+    } catch {
+        return false;
+    }
+};
+
+const writeHideBanner = (value: boolean): void => {
+    try {
+        if (value) {
+            window.localStorage?.setItem(HIDE_BANNER_STORAGE_KEY, "1");
+        } else {
+            window.localStorage?.removeItem(HIDE_BANNER_STORAGE_KEY);
+        }
+    } catch {
+        // Ignore storage restrictions
+    }
+};
+
+const isUpdateDotActive = (): boolean => {
+    try {
+        return Boolean(window.MepluhNative?.isUpdateAvailable?.());
+    } catch {
+        return false;
+    }
+};
+
+const extractSettingsFromObject = (source: unknown, depth = 0): DetectedSettings | null => {
+    if (!source || typeof source !== "object" || depth > 4) return null;
+    const record = source as Record<string, unknown>;
+
+    const hasAppStart =
+        typeof record.screenRecordingOnAppStart === "boolean" ||
+        typeof record.autoStartScreenRecording === "boolean" ||
+        typeof record.startScreenRecordingOnLaunch === "boolean";
+    const hasSwitchLaunch =
+        typeof record.switchToGameRecordingOnGameLaunch === "boolean" ||
+        typeof record.switchToGameRecording === "boolean" ||
+        typeof record.autoSwitchToGameRecording === "boolean";
+
+    if (hasAppStart || hasSwitchLaunch) {
+        const appStartOn = Boolean(
+            record.screenRecordingOnAppStart ??
+                record.autoStartScreenRecording ??
+                record.startScreenRecordingOnLaunch ??
+                false
+        );
+        const switchRaw =
+            record.switchToGameRecordingOnGameLaunch ??
+            record.switchToGameRecording ??
+            record.autoSwitchToGameRecording ??
+            true;
+        const switchOnGameLaunchOff = !Boolean(switchRaw);
+
+        const monitorRaw =
+            record.screenRecordingMonitor ??
+            record.monitorSelection ??
+            record.selectedMonitor ??
+            record.displayId ??
+            record.monitor ??
+            "";
+        const monitorValue = String(monitorRaw ?? "").trim();
+        const monitorSelected =
+            monitorValue.length > 0 &&
+            monitorValue.toLowerCase() !== "none" &&
+            !monitorValue.toLowerCase().startsWith("select");
+
+        return {
+            monitorSelected,
+            monitorValue,
+            appStartOn,
+            switchOnGameLaunchOff
+        };
+    }
+
+    for (const key of ["settings", "screenRecording", "recording", "config", "state", "data"]) {
+        if (key in record) {
+            const nested = extractSettingsFromObject(record[key], depth + 1);
+            if (nested) return nested;
+        }
+    }
+
+    return null;
+};
+
+const scanGlobalStoresForSettings = (): DetectedSettings | null => {
+    try {
+        const win = window as unknown as Record<string, unknown>;
+        for (const key of Object.keys(win)) {
+            if (!/setting|record|store|state|medal/i.test(key)) continue;
+            const candidate = win[key];
+            if (!candidate || typeof candidate !== "object") continue;
+
+            const direct = extractSettingsFromObject(candidate);
+            if (direct) return direct;
+
+            const getter = (candidate as { getState?: () => unknown }).getState;
+            if (typeof getter === "function") {
+                const fromStore = extractSettingsFromObject(getter());
+                if (fromStore) return fromStore;
+            }
+        }
+    } catch {
+        // Ignore restricted globals
+    }
+    return null;
+};
+
+const getDomSettingStates = (): DetectedSettings | null => {
+    const monitorInput = document.querySelector("#monitor-selection input") as HTMLInputElement | null;
+    const monitorLabel = document.querySelector('#monitor-selection [data-slot="select-value"]')?.textContent?.trim() ?? "";
+    const startSwitch = document.querySelector('#screen-recording-on-app-start [role="switch"]');
+    const launchSwitch = document.querySelector('#switch-to-game-recording-on-game-launch [role="switch"]');
+    if (!startSwitch || !launchSwitch) return null;
+
+    const monitorValue = monitorInput?.value?.trim() || monitorLabel;
+    const monitorSelected =
+        monitorValue.length > 0 &&
+        monitorValue.toLowerCase() !== "none" &&
+        !monitorLabel.toLowerCase().startsWith("select");
+
+    return {
+        monitorSelected,
+        monitorValue,
+        appStartOn: startSwitch.getAttribute("aria-checked") === "true",
+        switchOnGameLaunchOff: launchSwitch.getAttribute("aria-checked") === "false"
+    };
+};
+
+const getSettingStates = (): DetectedSettings | null => {
+    const domSettings = getDomSettingStates();
+    if (domSettings) {
+        latestAutoSettings = domSettings;
+        return domSettings;
+    }
+
+    const storeSettings = scanGlobalStoresForSettings();
+    if (storeSettings) {
+        latestAutoSettings = storeSettings;
+        return storeSettings;
+    }
+
+    return latestAutoSettings;
+};
+
+const resolveUiState = (): UiState => {
+    const settings = getSettingStates();
+    if (!settings) {
+        return readSavedConfigured() ? "configured" : currentState;
+    }
+
+    const isConfigured = settings.monitorSelected && settings.appStartOn && settings.switchOnGameLaunchOff;
+    writeSavedConfigured(isConfigured);
+    currentState = isConfigured ? "configured" : "unconfigured";
+    return currentState;
+};
+
+const getStyleForState = (state: UiState) => (state === "configured" ? GREEN_STYLE : ORANGE_STYLE);
+
+const ensureBoxStructure = (box: HTMLDivElement): { body: HTMLDivElement; toggleRow: HTMLLabelElement; checkbox: HTMLInputElement } => {
+    let body = box.querySelector("[data-mepluh-body]") as HTMLDivElement | null;
+    if (!body) {
+        body = document.createElement("div");
+        body.setAttribute("data-mepluh-body", "1");
+        body.className = "flex flex-col gap-1";
+        box.appendChild(body);
+    }
+
+    let toggleRow = box.querySelector("[data-mepluh-toggle-row]") as HTMLLabelElement | null;
+    if (!toggleRow) {
+        toggleRow = document.createElement("label");
+        toggleRow.setAttribute("data-mepluh-toggle-row", "1");
+        toggleRow.className = "mt-1 flex cursor-pointer items-center gap-2 text-xs font-normal opacity-90 select-none";
+
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.className = "cursor-pointer";
+        input.addEventListener("change", () => {
+            writeHideBanner(input.checked);
+            runUiSync();
+        });
+
+        const text = document.createElement("span");
+        text.textContent = "Keep my current settings and hide the banner";
+
+        toggleRow.append(input, text);
+        box.appendChild(toggleRow);
+    }
+
+    const checkbox = toggleRow.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    return { body, toggleRow, checkbox };
+};
+
+const runUiSync = (): void => {
+    rafId = undefined;
+
+    try {
+        const state = resolveUiState();
+        const hidden = readHideBanner();
+        const hideSidebarBanner = state === "unconfigured" && hidden;
+        const dgdNeedsDot = state === "unconfigured" && !hidden;
+        const updateNeedsDot = isUpdateDotActive();
+        const activeStyle = getStyleForState(state);
+        const badgeText = state === "configured" ? "✓" : "Configure";
+
+        const settingsIcons = document.querySelectorAll('span[data-shape="settings-filled"]');
+        for (const iconEl of settingsIcons) {
+            if (iconEl.closest('[data-slot="tab-page"]')) continue;
+            const container = iconEl.closest("div.grid.place-content-center") as HTMLElement | null;
+            if (!container) continue;
+            container.style.position = "relative";
+
+            let dot = container.querySelector('[data-mepluh-settings-dot="true"]') as HTMLElement | null;
+            if (!dot) {
+                dot = container.querySelector(`#${SETTINGS_DOT_ID}`) as HTMLElement | null;
+            }
+
+            if (dgdNeedsDot || updateNeedsDot) {
+                if (!dot) {
+                    dot = document.createElement("span");
+                    dot.id = SETTINGS_DOT_ID;
+                    dot.setAttribute("data-mepluh-settings-dot", "true");
+                    container.appendChild(dot);
+                }
+                dot.className = "pointer-events-none absolute top-1 right-1 size-2 rounded-full";
+                dot.style.display = "block";
+                dot.style.backgroundColor = ORANGE_STYLE.color;
+                dot.style.border = "none";
+            } else if (dot) {
+                dot.style.display = "none";
+            }
+        }
+
+        const navItems = document.querySelectorAll("div.cursor-pointer.rounded-lg.px-4.py-1\\.5");
+        for (const el of navItems) {
+            const label = Array.from(el.childNodes)
+                .filter(node => node.nodeType === Node.TEXT_NODE)
+                .map(node => node.textContent ?? "")
+                .join("")
+                .trim();
+
+            if (label === "Screen Recording") {
+                let badge = el.querySelector(`#${CONFIGURE_ID}`) as HTMLElement | null;
+                if (!badge) {
+                    badge = document.createElement("span");
+                    badge.id = CONFIGURE_ID;
+                    badge.className = "ml-auto inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold leading-none";
+                    el.appendChild(badge);
+                }
+                badge.style.display = hideSidebarBanner ? "none" : "inline-flex";
+                if (!hideSidebarBanner) {
+                    applyStyle(badge, activeStyle);
+                    if (badge.textContent !== badgeText) {
+                        badge.textContent = badgeText;
+                    }
+                }
+            }
+        }
+
+        const section = document.getElementById("screen-recording-section");
+        if (section && section.parentElement) {
+            const parent = section.parentElement;
+            let box = document.getElementById(WARNING_ID) as HTMLDivElement | null;
+            if (!box) {
+                box = document.createElement("div");
+                box.id = WARNING_ID;
+                box.className = "mt-3 flex w-full flex-col gap-2 rounded-lg border px-4 py-3 text-sm font-medium leading-relaxed";
+            }
+            if (box.parentElement !== parent || box.previousElementSibling !== section) {
+                parent.insertBefore(box, section.nextSibling);
+            }
+
+            box.style.display = "flex";
+            applyStyle(box, activeStyle);
+
+            const { body, toggleRow, checkbox } = ensureBoxStructure(box);
+            const nextBodyHtml = state === "configured" ? CONFIGURED_HTML : WARNING_HTML;
+            if (body.innerHTML !== nextBodyHtml) {
+                body.innerHTML = nextBodyHtml;
+            }
+
+            const showToggle = state === "unconfigured";
+            toggleRow.style.display = showToggle ? "flex" : "none";
+            if (showToggle && checkbox.checked !== hidden) {
+                checkbox.checked = hidden;
+            }
+        }
+    } catch {
+        // Ignore transient DOM states during route transitions
+    }
+};
+
+const scheduleUiSync = (): void => {
+    if (rafId !== undefined) return;
+    rafId = requestAnimationFrame(runUiSync);
+};
+
+if (typeof document !== "undefined") {
+    const start = () => {
+        scheduleUiSync();
+        const target = document.getElementById("root") ?? document.body ?? document.documentElement;
+        new MutationObserver(scheduleUiSync).observe(target, { childList: true, subtree: true, attributes: true });
+        window.addEventListener(SETTINGS_EVENT_NAME, (event: Event) => {
+            const detail = (event as CustomEvent<Partial<DetectedSettings>>).detail;
+            if (detail && typeof detail.appStartOn === "boolean" && typeof detail.switchOnGameLaunchOff === "boolean") {
+                const monitorValue = String(detail.monitorValue ?? "").trim();
+                latestAutoSettings = {
+                    monitorSelected:
+                        typeof detail.monitorSelected === "boolean"
+                            ? detail.monitorSelected
+                            : monitorValue.length > 0 && monitorValue.toLowerCase() !== "none",
+                    monitorValue,
+                    appStartOn: detail.appStartOn,
+                    switchOnGameLaunchOff: detail.switchOnGameLaunchOff
+                };
+                scheduleUiSync();
+            }
+        });
+        window.setInterval(scheduleUiSync, 2000);
+    };
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", start, { once: true });
+    } else {
+        start();
+    }
+}
+
 export default definePlugin({
     name: "DesktopGameDetect",
     description: "Categorizes Screen Recording clips under the running game whenever Medal detects a game alongside desktop capture.",

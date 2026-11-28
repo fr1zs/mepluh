@@ -25,21 +25,21 @@ const injectBadgeStyle = (): void => {
     style.textContent = `
         [${SETTINGS_ICON_DOT_ATTR}="true"] {
             position: absolute;
-            top: 6px;
-            right: 6px;
+            top: 4px;
+            right: 4px;
             width: 8px;
             height: 8px;
             border-radius: 9999px;
-            background: #f97316;
-            box-shadow: 0 0 0 2px rgba(15, 15, 18, 0.9);
+            background: #fb923c;
+            border: none;
             pointer-events: none;
         }
         [${MEPLUH_TAB_BADGE_ATTR}="true"] {
             margin-left: auto;
             padding: 1px 6px;
             border-radius: 9999px;
-            background: rgba(249, 115, 22, 0.18);
-            border: 1px solid rgba(249, 115, 22, 0.5);
+            background: rgba(251, 146, 60, 0.16);
+            border: 1px solid rgba(251, 146, 60, 0.5);
             color: #fb923c;
             font-size: 10px;
             font-weight: 700;
@@ -57,6 +57,35 @@ const removeBadgeElements = (): void => {
     document.querySelectorAll(`[${MEPLUH_TAB_BADGE_ATTR}="true"]`).forEach(el => el.remove());
 };
 
+const findMainSettingsWrapper = (): HTMLElement | null => {
+    const settingsIcons = Array.from(
+        document.querySelectorAll<HTMLElement>(
+            '[data-slot="standard-icon"][data-shape="settings-filled"], [data-slot="standard-icon"][data-shape="settings"]'
+        )
+    ).filter(icon => !icon.closest('[data-slot="tab-page"]'));
+
+    if (settingsIcons.length === 0) return null;
+
+    const navIcons = settingsIcons.filter(icon => Boolean(icon.closest("nav, aside")));
+    const candidates = navIcons.length > 0 ? navIcons : settingsIcons;
+
+    let bestIcon = candidates[0]!;
+    let bestRect = bestIcon.getBoundingClientRect();
+    let bestScore = bestRect.bottom - bestRect.left * 0.5;
+
+    for (const icon of candidates.slice(1)) {
+        const rect = icon.getBoundingClientRect();
+        const score = rect.bottom - rect.left * 0.5;
+        if (score > bestScore) {
+            bestScore = score;
+            bestIcon = icon;
+            bestRect = rect;
+        }
+    }
+
+    return bestIcon.closest<HTMLElement>("div.grid, button, a") ?? bestIcon.parentElement;
+};
+
 const syncUpdateBadges = (available: boolean): void => {
     if (isSyncingBadges) return;
     isSyncingBadges = true;
@@ -68,21 +97,20 @@ const syncUpdateBadges = (available: boolean): void => {
 
         injectBadgeStyle();
 
-        // 1. Settings gear icon badge (matches both active "settings-filled" and inactive "settings")
-        const settingsIcons = document.querySelectorAll<HTMLElement>(
-            '[data-slot="standard-icon"][data-shape="settings-filled"], [data-slot="standard-icon"][data-shape="settings"]'
-        );
-        for (const icon of settingsIcons) {
-            if (icon.closest('[data-slot="tab-page"]')) continue;
-            const wrapper = icon.closest<HTMLElement>("div.grid, button, a") ?? icon.parentElement;
-            if (!wrapper) continue;
-            if (wrapper.style.position !== "relative" && getComputedStyle(wrapper).position === "static") {
-                wrapper.style.position = "relative";
+        // 1. Only place the update dot on the main bottom-left settings button
+        const targetWrapper = findMainSettingsWrapper();
+        document.querySelectorAll<HTMLElement>(`[${SETTINGS_ICON_DOT_ATTR}="true"]`).forEach(dot => {
+            if (!targetWrapper || !targetWrapper.contains(dot)) dot.remove();
+        });
+
+        if (targetWrapper) {
+            if (targetWrapper.style.position !== "relative" && getComputedStyle(targetWrapper).position === "static") {
+                targetWrapper.style.position = "relative";
             }
-            if (!wrapper.querySelector(`[${SETTINGS_ICON_DOT_ATTR}="true"]`)) {
+            if (!targetWrapper.querySelector(`[${SETTINGS_ICON_DOT_ATTR}="true"]`)) {
                 const dot = document.createElement("span");
                 dot.setAttribute(SETTINGS_ICON_DOT_ATTR, "true");
-                wrapper.appendChild(dot);
+                targetWrapper.appendChild(dot);
             }
         }
 
