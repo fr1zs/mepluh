@@ -228,7 +228,7 @@ const buildBannerHtml = (settings: DetectedSettings | null, state: UiState): str
         formatStepStatus(monitorOk, "Select a monitor under &quot;Monitor Selection&quot;"),
         formatStepStatus(appStartOk, "Turn <strong>ON</strong> &quot;Screen Recording On App Start&quot;"),
         formatStepStatus(switchOffOk, "Turn <strong>OFF</strong> &quot;Switch To Game Recording On Game Launch&quot;"),
-        "<div>(This makes Medal desktop record instead of game record, plus categorizing under the running game)</div>"
+        "<div>( This makes Medal desktop record instead of game record, while still categorizing under the running game )</div>"
     ].join("");
 };
 
