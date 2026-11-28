@@ -19,16 +19,6 @@ const GREEN_STYLE = {
     color: "#34d399"
 } as const;
 
-const WARNING_HTML = [
-    "<div><strong>For DesktopGameDetect to work properly:</strong></div>",
-    "<div>• Select a monitor under &quot;Monitor Selection&quot;</div>",
-    "<div>• Turn <strong>ON</strong> &quot;Screen Recording On App Start&quot;</div>",
-    "<div>• Turn <strong>OFF</strong> &quot;Switch To Game Recording On Game Launch&quot;</div>",
-    "<div>(This makes Medal desktop record instead of game record, plus categorizing under the running game)</div>"
-].join("");
-
-const CONFIGURED_HTML = "<div><strong>DesktopGameDetect is configured.</strong></div>";
-
 interface DetectedSettings {
     readonly monitorSelected: boolean;
     readonly monitorValue: string;
@@ -216,8 +206,33 @@ const getSettingStates = (): DetectedSettings | null => {
     return latestAutoSettings;
 };
 
-const resolveUiState = (): UiState => {
-    const settings = getSettingStates();
+const formatStepStatus = (completed: boolean | null, labelHtml: string): string => {
+    if (completed === true) {
+        return `<div><span style="color:#34d399;font-weight:700;">✓</span> ${labelHtml}</div>`;
+    }
+    if (completed === false) {
+        return `<div><span style="color:#f87171;font-weight:700;">✗</span> ${labelHtml}</div>`;
+    }
+    return `<div>• ${labelHtml}</div>`;
+};
+
+const buildBannerHtml = (settings: DetectedSettings | null, state: UiState): string => {
+    const monitorOk = state === "configured" ? true : settings ? settings.monitorSelected : null;
+    const appStartOk = state === "configured" ? true : settings ? settings.appStartOn : null;
+    const switchOffOk = state === "configured" ? true : settings ? settings.switchOnGameLaunchOff : null;
+    const headingText =
+        state === "configured" ? "DesktopGameDetect is configured." : "For DesktopGameDetect to work properly:";
+
+    return [
+        `<div><strong>${headingText}</strong></div>`,
+        formatStepStatus(monitorOk, "Select a monitor under &quot;Monitor Selection&quot;"),
+        formatStepStatus(appStartOk, "Turn <strong>ON</strong> &quot;Screen Recording On App Start&quot;"),
+        formatStepStatus(switchOffOk, "Turn <strong>OFF</strong> &quot;Switch To Game Recording On Game Launch&quot;"),
+        "<div>(This makes Medal desktop record instead of game record, plus categorizing under the running game)</div>"
+    ].join("");
+};
+
+const resolveUiState = (settings: DetectedSettings | null): UiState => {
     if (!settings) {
         return readSavedConfigured() ? "configured" : currentState;
     }
@@ -268,7 +283,8 @@ const runUiSync = (): void => {
     rafId = undefined;
 
     try {
-        const state = resolveUiState();
+        const settings = getSettingStates();
+        const state = resolveUiState(settings);
         const hidden = readHideBanner();
         const hideSidebarBanner = state === "unconfigured" && hidden;
         const dgdNeedsDot = state === "unconfigured" && !hidden;
@@ -347,7 +363,7 @@ const runUiSync = (): void => {
             applyStyle(box, activeStyle);
 
             const { body, toggleRow, checkbox } = ensureBoxStructure(box);
-            const nextBodyHtml = state === "configured" ? CONFIGURED_HTML : WARNING_HTML;
+            const nextBodyHtml = buildBannerHtml(settings, state);
             if (body.innerHTML !== nextBodyHtml) {
                 body.innerHTML = nextBodyHtml;
             }
