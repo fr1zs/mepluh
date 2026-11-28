@@ -22,6 +22,7 @@
 - ⏩ **Arrow seeking.** Scrub through clips using the keyboard arrow keys.
 - 🔼 **Media navigation.** Switch between clips and screenshots using the up and down arrow keys.
 - 🔍 **Screenshot zoom.** Zoom and pan into screenshots instead of copying on click.
+- 🔎 **Video zoom.** Scroll-wheel zoom and pan on clips, with window-only fullscreen.
 - 🎬 **Start on clips.** Launch straight into your clips library on startup instead of the home feed.
 - 🖥️ **Desktop game detection.** Categorizes Screen Recording clips under the running game, if any.
 - 📂 **Keep edits in game folder.** Keeps edited clips inside the game folder instead of the Edits folder.
@@ -52,7 +53,7 @@ Mepluh has a built in updater, so when it updates it all you have to to is press
 
 To remove Mepluh, run `bun run uninject`
 
-## Plugins (18)
+## Plugins (19)
 
 | Plugin | What it does |
 | --- | --- |
@@ -65,6 +66,7 @@ To remove Mepluh, run `bun run uninject`
 | DevTools | Opens DevTools with F12 or Ctrl+Shift+I. |
 | ArrowSeek | Seeks forward and backward in clips using the arrow keys, and makes up/down arrows move between media. |
 | ScreenshotZoom | Zooms and pans into screenshots on click or scroll instead of copying, and adds a copy button. |
+| VideoZoom | Zooms and pans into videos using scroll wheel, and fullscreen expands to the Medal window, not the whole screen. |
 | StartOnClips | Opens directly to your clips library on launch and prevents home-page redirects. |
 | DesktopGameDetect | Categorizes Screen Recording clips under the running game whenever Medal detects a game alongside desktop capture. |
 | KeepEditsInGameFolder | Saves trimmed and edited clips in the original clip's game folder instead of moving them to the Edits folder. |
