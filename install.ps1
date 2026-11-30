@@ -53,4 +53,16 @@ try {
     # Non-fatal if rate-limited; in-app updater will sync on next check
 }
 
-Write-Host "`nDone! You can close this window and reopen Medal now." -ForegroundColor Green
+$medalRoot = Join-Path $env:LOCALAPPDATA "Medal"
+$squirrelUpdater = Join-Path $medalRoot "Update.exe"
+$medalExe = Join-Path $medalRoot "current\Medal.exe"
+
+if (Test-Path $squirrelUpdater) {
+    Write-Host "`nDone! Opening Medal..." -ForegroundColor Green
+    Start-Process -FilePath $squirrelUpdater -ArgumentList "--processStart", "Medal.exe"
+} elseif (Test-Path $medalExe) {
+    Write-Host "`nDone! Opening Medal..." -ForegroundColor Green
+    Start-Process -FilePath $medalExe
+} else {
+    Write-Host "`nDone! You can close this window and reopen Medal now." -ForegroundColor Green
+}
