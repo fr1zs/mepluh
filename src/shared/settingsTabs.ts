@@ -3,6 +3,7 @@ export const SETTINGS_TABS = [
     { id: "plugins", label: "Plugins", route: "mepluh-plugins" },
     { id: "themes", label: "Themes", route: "mepluh-themes" },
     { id: "css", label: "Custom CSS", route: "mepluh-css" },
+    { id: "clips", label: "Clip Categorizer", route: "mepluh-clips" },
     { id: "patches", label: "Patch Report", route: "mepluh-patches" }
 ] as const;
 

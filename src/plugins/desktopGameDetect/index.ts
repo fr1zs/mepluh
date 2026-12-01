@@ -419,6 +419,23 @@ export default definePlugin({
     description: "Categorizes Screen Recording clips under the running game whenever Medal detects a game alongside desktop capture.",
     category: "Experimental",
     enabledByDefault: true,
+    patches: [
+        {
+            find: "useGetCategoryPreviewBySlugQuery(",
+            replacement: [
+                {
+                    match: /(\i)=\(\{currentGameToDisplay:(\i),recorderMode:(\i)\}\)=>\{const\[(\i),(\i)\]=\(0,(\i)\.useState\)\(!1\),\[(\i),(\i)\]=\(0,\6\.useState\)\(null\),\{api:(\i)\}=(\i)\(\),\{currentData:(\i)\}=\9\.useGetCategoryPreviewBySlugQuery\(\2\?\.slug\?\?(\i)\),(\i)=\11\?\.steamGame\?\.libraryHeroUrl\|\|\2\?\.categoryThumbnail,/,
+                    replace:
+                        "$1=({currentGameToDisplay:$2,recorderMode:$3,bannerCategory:_bc})=>{const[$4,$5]=(0,$6.useState)(!1),[$7,$8]=(0,$6.useState)(null),{api:$9}=$10(),_be=_bc??$2,{currentData:$11}=$9.useGetCategoryPreviewBySlugQuery(_be?.slug??$12),$13=$11?.steamGame?.libraryHeroUrl||_be?.categoryThumbnail,"
+                },
+                {
+                    match: /(currentCategoryId:(\i),currentGameModeId:\i\}\)=>\{[^]*?,(\i)=\i\(\),\{offline:(\i)\}=\i\(\),(\i)=(\i)\("recorder\.state"\)\?\.meta;\(0,(\i)\.useEffect\)\(\(\)=>\{\2&&!\4&&(\i)\(\[\2\]\)\},\[\2,\4\]\);)([^]*?)\(0,(\i)\.jsx\)\((\i),\{currentGameToDisplay:(\i),recorderMode:(\i)\}\)/,
+                    replace:
+                        '$1const _gs=$6("gameState"),_dg=(String($2)==="4533"||String($2)==="1b7CpvXVSuB")?_gs?.contexts?.find(c=>c?.type==="CATEGORY"&&c.externalId&&String(c.externalId)!=="4533"&&String(c.externalId)!=="1b7CpvXVSuB"):null,_dgId=_dg?.externalId;(0,$7.useEffect)(()=>{_dgId&&!$4&&$8([_dgId])},[_dgId,$4]);const _bc=_dgId?$3[_dgId]??{categoryId:_dgId,categoryName:_dg?.name}:null;$9(0,$10.jsx)($11,{currentGameToDisplay:$12,recorderMode:$13,bannerCategory:$12?_bc:null})'
+                }
+            ]
+        }
+    ],
     mainPatches: [
         {
             find: "exportStatsDuration:",

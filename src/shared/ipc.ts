@@ -22,6 +22,8 @@ export const IpcChannel = {
     ThemesFetch: "mepluh:themes:fetch",
     ThemesSet: "mepluh:themes:set",
     ThemesChanged: "mepluh:themes:changed",
+    ClipsSearchGames: "mepluh:clips:search-games",
+    ClipsMoveFile: "mepluh:clips:move-file",
     PluginInvoke: "mepluh:plugin:invoke",
     PluginEvent: "mepluh:plugin:event"
 } as const;
@@ -59,6 +61,30 @@ export interface ThemesNative {
     onChanged(listener: () => void): () => void;
 }
 
+export interface GameCategoryOption {
+    readonly categoryId: string;
+    readonly categoryName: string;
+    readonly thumbnail?: string;
+}
+
+export interface ClipMoveInput {
+    readonly localContentId: string;
+    readonly filePath: string;
+    readonly gameName: string;
+}
+
+export interface ClipMoveResult {
+    readonly localContentId: string;
+    readonly oldPath: string;
+    readonly newPath: string;
+    readonly moved: boolean;
+}
+
+export interface ClipsNative {
+    searchGames(query: string, authHeader?: string): Promise<readonly GameCategoryOption[]>;
+    moveClipFile(input: ClipMoveInput): Promise<ClipMoveResult>;
+}
+
 export type PluginEventListener = (event: string, payload: unknown) => void;
 
 export interface MepluhNative {
@@ -78,6 +104,7 @@ export interface MepluhNative {
     patchReport(): Promise<PatchReport>;
     loadMonaco(): Promise<MonacoStyles>;
     readonly themes: ThemesNative;
+    readonly clips: ClipsNative;
     invoke(plugin: string, handler: string, args: readonly unknown[]): Promise<unknown>;
     subscribe(plugin: string, listener: PluginEventListener): () => void;
 }

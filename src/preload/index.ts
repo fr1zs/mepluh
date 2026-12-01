@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
 import {
     IpcChannel,
+    type ClipMoveInput,
+    type ClipMoveResult,
+    type GameCategoryOption,
     type MepluhNative,
     type MonacoAssets,
     type MonacoStyles,
@@ -59,6 +62,11 @@ const native: MepluhNative = {
             ipcRenderer.on(IpcChannel.ThemesChanged, forward);
             return () => ipcRenderer.off(IpcChannel.ThemesChanged, forward);
         }
+    },
+    clips: {
+        searchGames: (query: string, authHeader?: string) =>
+            ipcRenderer.invoke(IpcChannel.ClipsSearchGames, query, authHeader) as Promise<readonly GameCategoryOption[]>,
+        moveClipFile: (input: ClipMoveInput) => ipcRenderer.invoke(IpcChannel.ClipsMoveFile, input) as Promise<ClipMoveResult>
     },
     invoke: (plugin, handler, args) => ipcRenderer.invoke(IpcChannel.PluginInvoke, plugin, handler, args),
     subscribe

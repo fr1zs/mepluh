@@ -1,6 +1,7 @@
 import type { SettingsTabId } from "@shared/settingsTabs";
 import type { Component } from "../medal/types";
 import type { SettingsContext } from "./context";
+import { createClipCategorizerTab } from "./clips/ClipCategorizerTab";
 import { createCustomCssTab } from "./css/CustomCssTab";
 import { createOverviewTab } from "./overview/OverviewTab";
 import { createPatchReportTab } from "./patches/PatchReportTab";
@@ -14,6 +15,7 @@ const factories: Readonly<Record<SettingsTabId, TabFactory>> = {
     plugins: createPluginsTab,
     themes: createThemesTab,
     css: createCustomCssTab,
+    clips: createClipCategorizerTab,
     patches: createPatchReportTab
 };
 

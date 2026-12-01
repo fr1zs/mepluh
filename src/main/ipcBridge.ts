@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {
     IpcChannel,
     type ChangelogCommit,
+    type ClipMoveInput,
     type ModLocation,
     type MonacoAssets,
     type PendingChangelog,
@@ -15,6 +16,7 @@ import {
 import type { PatchReport } from "@shared/patchReport";
 import type { PluginSettings } from "@shared/settings";
 import type { ThemeSettings } from "@shared/themes";
+import { moveClipFile, searchGameCategories } from "./clipCategorizer";
 import type { NativeRuntime } from "./nativeRuntime";
 import type { ModPaths } from "./paths";
 import type { SettingsStore } from "./settingsStore";
@@ -469,6 +471,11 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes }: Ip
     ipcMain.handle(IpcChannel.ThemesRead, (_event, id: string) => themes.read(id));
     ipcMain.handle(IpcChannel.ThemesFetch, (_event, link: string) => themes.fetchOnline(link));
     ipcMain.handle(IpcChannel.ThemesSet, (_event, settings: ThemeSettings) => store.updateThemes(settings));
+
+    ipcMain.handle(IpcChannel.ClipsSearchGames, (_event, query: string, authHeader?: string) => searchGameCategories(query, authHeader));
+    ipcMain.handle(IpcChannel.ClipsMoveFile, (_event, input: ClipMoveInput) =>
+        moveClipFile(input, Boolean(store.current.plugins.KeepEditsInGameFolder?.enabled))
+    );
 
     ipcMain.handle(IpcChannel.PluginInvoke, (_event, plugin: string, handler: string, args: readonly unknown[]) => runtime.invoke(plugin, handler, args));
 };
