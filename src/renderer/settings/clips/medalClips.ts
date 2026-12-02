@@ -3,6 +3,7 @@ const PAGE_SIZE = 500;
 
 interface RawMedalContent {
     readonly local_content_id: string;
+    readonly remote_content_id?: string | null;
     readonly category_id: string;
     readonly created_at: number;
     readonly video_path: string | null;
@@ -41,6 +42,7 @@ interface MedalIpcBridge {
 
 export interface ScreenRecordingClip {
     readonly localContentId: string;
+    readonly remoteContentId: string | null;
     readonly categoryId: string;
     readonly createdAtMs: number;
     readonly filePath: string;
@@ -114,6 +116,7 @@ export const loadScreenRecordingClips = async (): Promise<readonly ScreenRecordi
 
             collected.push({
                 localContentId: item.local_content_id,
+                remoteContentId: item.remote_content_id ?? null,
                 categoryId: String(item.category_id),
                 createdAtMs: toCreatedAtMs(Number(item.created_at) || Date.now()),
                 filePath,
@@ -151,6 +154,7 @@ export const updateClipCategoryInMedal = async (
 
     const nextMetadata: Record<string, unknown> = {
         ...clip.metadata,
+        ...(clip.remoteContentId ? { remoteSyncedAt: Date.now() } : {}),
         remoteContent: {
             ...existingRemote,
             categoryId: targetCategoryId,
@@ -182,7 +186,6 @@ export const repairGameCounts = async (): Promise<number> => {
     while (true) {
         const response = await ipc.getContents({
             sortOrder: "newest",
-            hasLocalContent: true,
             offset,
             limit: PAGE_SIZE
         });
@@ -204,23 +207,21 @@ export const repairGameCounts = async (): Promise<number> => {
 
             if (existingCategory.isGame === true || existingCategory.isGame === 1) continue;
 
-            await ipc.updateContent(
-                { local_content_id: item.local_content_id },
-                {
-                    metadata: {
-                        ...metadata,
-                        remoteContent: {
-                            ...existingRemote,
-                            categoryId,
-                            category: {
-                                ...existingCategory,
-                                categoryId,
-                                isGame: true
-                            }
-                        }
+            const nextMetadata: Record<string, unknown> = {
+                ...metadata,
+                ...(item.remote_content_id ? { remoteSyncedAt: Date.now() } : {}),
+                remoteContent: {
+                    ...existingRemote,
+                    categoryId,
+                    category: {
+                        ...existingCategory,
+                        categoryId,
+                        isGame: true
                     }
                 }
-            );
+            };
+
+            await ipc.updateContent({ local_content_id: item.local_content_id }, { metadata: nextMetadata });
             repaired++;
         }
 
