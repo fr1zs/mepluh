@@ -1,5 +1,16 @@
+import { importExport } from "../../medal/chunks";
+
 const SCREEN_RECORDING_CATEGORY_IDS = ["4533", "1b7CpvXVSuB"] as const;
 const PAGE_SIZE = 500;
+
+type MedalChangeGameFn = (localContentId: string, categoryId: string) => Promise<boolean>;
+
+let cachedChangeGame: Promise<MedalChangeGameFn | null> | undefined;
+
+const getMedalChangeGame = (): Promise<MedalChangeGameFn | null> =>
+    (cachedChangeGame ??= importExport("renderer-icymi-icon-shapes", "p")
+        .then(fn => (typeof fn === "function" ? (fn as MedalChangeGameFn) : null))
+        .catch(() => null));
 
 interface RawMedalContent {
     readonly local_content_id: string;
@@ -20,6 +31,7 @@ interface MedalIpcBridge {
     getContents(query: {
         readonly sortOrder?: "newest" | "oldest";
         readonly categoryId?: readonly string[] | string;
+        readonly localContentId?: string;
         readonly hasLocalContent?: boolean;
         readonly offset?: number;
         readonly limit?: number;
@@ -143,9 +155,24 @@ export const updateClipCategoryInMedal = async (
     newFilePath: string
 ): Promise<void> => {
     const ipc = getMedalIpc();
+    let baseMetadata = clip.metadata;
+
+    // For uploaded/saved_draft clips, use Medal's own change-game function (Ai) so Medal's
+    // backend updates categoryId and future cloud syncs won't revert it to Screen Recording.
+    if (clip.remoteContentId) {
+        const changeGame = await getMedalChangeGame();
+        if (changeGame) {
+            await changeGame(clip.localContentId, targetCategoryId);
+            const refreshed = await ipc.getContents({ localContentId: clip.localContentId, limit: 1 });
+            if (refreshed?.contents?.[0]?.metadata) {
+                baseMetadata = parseMetadata(refreshed.contents[0].metadata);
+            }
+        }
+    }
+
     const existingRemote =
-        clip.metadata.remoteContent && typeof clip.metadata.remoteContent === "object"
-            ? (clip.metadata.remoteContent as Record<string, unknown>)
+        baseMetadata.remoteContent && typeof baseMetadata.remoteContent === "object"
+            ? (baseMetadata.remoteContent as Record<string, unknown>)
             : {};
     const existingCategory =
         existingRemote.category && typeof existingRemote.category === "object"
@@ -153,7 +180,7 @@ export const updateClipCategoryInMedal = async (
             : {};
 
     const nextMetadata: Record<string, unknown> = {
-        ...clip.metadata,
+        ...baseMetadata,
         ...(clip.remoteContentId ? { remoteSyncedAt: Date.now() } : {}),
         remoteContent: {
             ...existingRemote,
@@ -179,6 +206,7 @@ export const updateClipCategoryInMedal = async (
 
 export const repairGameCounts = async (): Promise<number> => {
     const ipc = getMedalIpc();
+    const changeGame = await getMedalChangeGame();
     let offset = 0;
     let repaired = 0;
     const screenRecordingSet = new Set<string>(SCREEN_RECORDING_CATEGORY_IDS);
@@ -195,17 +223,38 @@ export const repairGameCounts = async (): Promise<number> => {
             const categoryId = String(item.category_id ?? "").trim();
             if (!categoryId || screenRecordingSet.has(categoryId) || !item.local_content_id) continue;
 
-            const metadata = parseMetadata(item.metadata);
-            const existingRemote =
+            let metadata = parseMetadata(item.metadata);
+            let existingRemote =
                 metadata.remoteContent && typeof metadata.remoteContent === "object"
                     ? (metadata.remoteContent as Record<string, unknown>)
                     : {};
-            const existingCategory =
+            let existingCategory =
                 existingRemote.category && typeof existingRemote.category === "object"
                     ? (existingRemote.category as Record<string, unknown>)
                     : {};
 
-            if (existingCategory.isGame === true || existingCategory.isGame === 1) continue;
+            const needsRemoteSync =
+                Boolean(item.remote_content_id) &&
+                String(existingRemote.categoryId ?? "") !== categoryId;
+            const needsLocalFlag = existingCategory.isGame !== true && existingCategory.isGame !== 1;
+
+            if (!needsRemoteSync && !needsLocalFlag) continue;
+
+            if (needsRemoteSync && changeGame) {
+                await changeGame(item.local_content_id, categoryId);
+                const refreshed = await ipc.getContents({ localContentId: item.local_content_id, limit: 1 });
+                if (refreshed?.contents?.[0]?.metadata) {
+                    metadata = parseMetadata(refreshed.contents[0].metadata);
+                    existingRemote =
+                        metadata.remoteContent && typeof metadata.remoteContent === "object"
+                            ? (metadata.remoteContent as Record<string, unknown>)
+                            : {};
+                    existingCategory =
+                        existingRemote.category && typeof existingRemote.category === "object"
+                            ? (existingRemote.category as Record<string, unknown>)
+                            : {};
+                }
+            }
 
             const nextMetadata: Record<string, unknown> = {
                 ...metadata,
