@@ -25,6 +25,7 @@
 - 🔎 **Video zoom.** Scroll-wheel zoom and pan on clips, with window-only fullscreen.
 - 🎬 **Start on clips.** Launch straight into your clips library on startup instead of the home feed.
 - 🖥️ **Desktop game detection.** Categorizes Screen Recording clips under the running game, if any.
+- 🗂️ **Clip categorizer.** Batch-categorize old Screen Recording clips into their game folders.
 - 📂 **Keep edits in game folder.** Keeps edited clips inside the game folder instead of the Edits folder.
 - 🔌 **Clips Only.** Strip away social feeds and online clutter.
 - 📴 **Offline playback.** Watch local clips and screenshots smoothly without an internet connection.
