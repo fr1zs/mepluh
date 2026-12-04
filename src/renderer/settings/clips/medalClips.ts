@@ -162,7 +162,10 @@ export const updateClipCategoryInMedal = async (
     if (clip.remoteContentId) {
         const changeGame = await getMedalChangeGame();
         if (changeGame) {
-            await changeGame(clip.localContentId, targetCategoryId);
+            const ok = await changeGame(clip.localContentId, targetCategoryId);
+            if (!ok) {
+                throw new Error("Medal's server rejected updating the game for this clip.");
+            }
             const refreshed = await ipc.getContents({ localContentId: clip.localContentId, limit: 1 });
             if (refreshed?.contents?.[0]?.metadata) {
                 baseMetadata = parseMetadata(refreshed.contents[0].metadata);
@@ -233,14 +236,12 @@ export const repairGameCounts = async (): Promise<number> => {
                     ? (existingRemote.category as Record<string, unknown>)
                     : {};
 
-            const needsRemoteSync =
-                Boolean(item.remote_content_id) &&
-                String(existingRemote.categoryId ?? "") !== categoryId;
+            const hasRemote = Boolean(item.remote_content_id);
             const needsLocalFlag = existingCategory.isGame !== true && existingCategory.isGame !== 1;
 
-            if (!needsRemoteSync && !needsLocalFlag) continue;
+            if (!hasRemote && !needsLocalFlag) continue;
 
-            if (needsRemoteSync && changeGame) {
+            if (hasRemote && changeGame) {
                 await changeGame(item.local_content_id, categoryId);
                 const refreshed = await ipc.getContents({ localContentId: item.local_content_id, limit: 1 });
                 if (refreshed?.contents?.[0]?.metadata) {

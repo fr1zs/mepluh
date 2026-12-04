@@ -8,11 +8,11 @@ export default definePlugin({
     enabledByDefault: true,
     patches: [
         {
-            find: "return t.promotionalCtas}",
-            replacement: { match: /(\[\i\]\(\i,(\i)\)\{return )\2\.promotionalCtas\}/, replace: "$1{}}" }
+            find: 'application:"electron"',
+            replacement: { match: /(\{)promotionalCtas:\i(,Cookie:\i,application:"electron")/, replace: "$1promotionalCtas:{}$2" }
         },
         {
-            find: chunkMarker("renderer-LibraryAdsWrapper"),
+            find: chunkMarker("renderer-LibraryClips"),
             replacement: { match: /sponsorCard:\i(?=[,}])/g, replace: "sponsorCard:null" }
         }
     ]

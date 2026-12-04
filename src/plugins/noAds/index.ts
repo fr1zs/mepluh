@@ -1,13 +1,7 @@
 import { chunkMarker, nullComponentExport } from "@shared/chunkPatches";
 import { definePlugin } from "@shared/plugin";
 
-const AD_COMPONENT_CHUNKS = [
-    "renderer-AditudeAdLargeRect",
-    "renderer-AditudeAdMediumLargeRect",
-    "renderer-AditudeAdMediumRect",
-    "renderer-AdLeaderboardBanner",
-    "renderer-LibraryElementAd"
-] as const;
+const AD_COMPONENT_CHUNKS = ["renderer-LibraryElementAd"] as const;
 
 export default definePlugin({
     name: "NoAds",
