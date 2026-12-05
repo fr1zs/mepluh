@@ -236,12 +236,14 @@ export const repairGameCounts = async (): Promise<number> => {
                     ? (existingRemote.category as Record<string, unknown>)
                     : {};
 
-            const hasRemote = Boolean(item.remote_content_id);
+            const needsRemoteSync =
+                Boolean(item.remote_content_id) &&
+                String(existingRemote.categoryId ?? "") !== categoryId;
             const needsLocalFlag = existingCategory.isGame !== true && existingCategory.isGame !== 1;
 
-            if (!hasRemote && !needsLocalFlag) continue;
+            if (!needsRemoteSync && !needsLocalFlag) continue;
 
-            if (hasRemote && changeGame) {
+            if (needsRemoteSync && changeGame) {
                 await changeGame(item.local_content_id, categoryId);
                 const refreshed = await ipc.getContents({ localContentId: item.local_content_id, limit: 1 });
                 if (refreshed?.contents?.[0]?.metadata) {
