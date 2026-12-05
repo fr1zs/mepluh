@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
-import { cp, rename, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { cp, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { readAsarFile, writeFlatAsar } from "./asar";
 import type { AsarPair, InstallLocations } from "./locations";
 import { stopMedal } from "./medalProcess";
@@ -54,6 +54,7 @@ export class Injector {
     private async deployPayload(): Promise<void> {
         await rm(this.locations.payload, { recursive: true, force: true });
         await cp(this.locations.build, this.locations.payload, { recursive: true });
+        await writeFile(join(dirname(this.locations.payload), ".repo-path"), dirname(this.locations.build), "utf8");
     }
 
     private assertBuilt(): void {

@@ -1,5 +1,6 @@
 import type { PluginDefinition } from "@shared/plugin";
 import arrowSeek from "./arrowSeek";
+import autoReinject from "./autoReinject";
 import customCss from "./customCss";
 import desktopGameDetect from "./desktopGameDetect";
 import devTools from "./devTools";
@@ -26,6 +27,7 @@ export const plugins: readonly PluginDefinition[] = [
     hideOnlineFeatures,
     noTelemetry,
     noAutoUpdate,
+    autoReinject,
     featureFlags,
     customCss,
     windowEffects,
