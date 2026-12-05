@@ -43,7 +43,7 @@ irm https://raw.githubusercontent.com/fr1zs/mepluh/main/install.ps1 | iex
 
 ```
 
-**When Medal updates, Mepluh gets uninjected. So just run the same command again after it updates.**
+**When Medal updates, Mepluh gets reinjected automatically. If not, just run the same command again in powershell after it updates.**
 
 
 Open Medal's settings and look for the **Mepluh** section.
@@ -52,7 +52,7 @@ Mepluh has a built in updater, so when it updates it all you have to to is press
 
 To remove Mepluh, run `bun run uninject`
 
-## Plugins (19)
+## Plugins (20)
 
 | Plugin | What it does |
 | --- | --- |
@@ -72,6 +72,7 @@ To remove Mepluh, run `bun run uninject`
 | HideOnlineFeatures | Hides social, feed, and online-only tabs for a local-first experience. |
 | OfflinePlayback | Plays local clips and screenshots without requiring an active internet connection. |
 | NoAutoUpdate | Prevents Medal from automatically downloading and installing updates. |
+| AutoReinject | Automatically re-injects Mepluh after you click Install now to update Medal. |
 | RichPresence | Displays your current Medal activity on Discord Rich Presence. |
 | Settings | Integrates Mepluh's configuration tab natively into Medal's settings. |
 | UnlockSoundAlerts | Unlocks restricted sound alerts and audio effects. |
