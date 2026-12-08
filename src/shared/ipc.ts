@@ -22,6 +22,7 @@ export const IpcChannel = {
     ThemesFetch: "mepluh:themes:fetch",
     ThemesSet: "mepluh:themes:set",
     ThemesChanged: "mepluh:themes:changed",
+    ThemesOverlayCss: "mepluh:themes:overlay-css",
     ClipsSearchGames: "mepluh:clips:search-games",
     ClipsMoveFile: "mepluh:clips:move-file",
     PluginInvoke: "mepluh:plugin:invoke",
@@ -59,6 +60,7 @@ export interface ThemesNative {
     fetchOnline(link: string): Promise<string>;
     setSettings(settings: ThemeSettings): Promise<void>;
     onChanged(listener: () => void): () => void;
+    syncOverlayCss(css: string): Promise<void>;
 }
 
 export interface GameCategoryOption {

@@ -61,7 +61,8 @@ const native: MepluhNative = {
             const forward = (): void => listener();
             ipcRenderer.on(IpcChannel.ThemesChanged, forward);
             return () => ipcRenderer.off(IpcChannel.ThemesChanged, forward);
-        }
+        },
+        syncOverlayCss: css => ipcRenderer.invoke(IpcChannel.ThemesOverlayCss, css) as Promise<void>
     },
     clips: {
         searchGames: (query: string, authHeader?: string) =>

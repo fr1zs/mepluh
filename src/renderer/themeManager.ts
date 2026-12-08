@@ -1,5 +1,6 @@
 import { Logger } from "@shared/logger";
 import type { ThemeMeta, ThemeSettings } from "@shared/themes";
+import { scheduleOverlayThemeSync } from "./overlayTheme";
 import { styles } from "./styleRegistry";
 
 export type OnlineThemeStatus = { readonly state: "loading" } | { readonly state: "loaded" } | { readonly state: "failed"; readonly error: string };
@@ -78,6 +79,7 @@ export class ThemeManager {
         this.notify();
         await Promise.all([...local.map(id => this.applyLocal(id)), ...this.settings.links.map(link => this.applyOnline(link))]);
         this.notify();
+        scheduleOverlayThemeSync();
     }
 
     private async applyLocal(id: string): Promise<void> {

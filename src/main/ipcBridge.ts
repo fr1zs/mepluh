@@ -20,6 +20,7 @@ import { moveClipFile, searchGameCategories } from "./clipCategorizer";
 import type { NativeRuntime } from "./nativeRuntime";
 import type { ModPaths } from "./paths";
 import type { SettingsStore } from "./settingsStore";
+import type { OverlayThemeSync } from "./themes/overlayThemeSync";
 import type { ThemeService } from "./themes/themeService";
 
 const GITHUB_COMMIT_API = "https://api.github.com/repos/fr1zs/mepluh/commits/main";
@@ -53,6 +54,7 @@ export interface IpcServices {
     readonly runtime: NativeRuntime;
     readonly patches: PatchReportSource;
     readonly themes: ThemeService;
+    readonly overlayThemes: OverlayThemeSync;
 }
 
 const isIgnoredDocsFile = (filename: string): boolean => {
@@ -233,7 +235,7 @@ const fetchAllCommitsUpTo = async (toSha: string): Promise<readonly ChangelogCom
     return filtered;
 };
 
-export const registerIpcBridge = ({ paths, store, runtime, patches, themes }: IpcServices): void => {
+export const registerIpcBridge = ({ paths, store, runtime, patches, themes, overlayThemes }: IpcServices): void => {
     const locations: Readonly<Record<ModLocation, string>> = { data: paths.data, customCss: paths.customCss, themes: paths.themes };
     const rendererSource = readFileSync(paths.renderer, "utf8");
     const versionFile = join(paths.data, ".installed-commit");
@@ -471,6 +473,7 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes }: Ip
     ipcMain.handle(IpcChannel.ThemesRead, (_event, id: string) => themes.read(id));
     ipcMain.handle(IpcChannel.ThemesFetch, (_event, link: string) => themes.fetchOnline(link));
     ipcMain.handle(IpcChannel.ThemesSet, (_event, settings: ThemeSettings) => store.updateThemes(settings));
+    ipcMain.handle(IpcChannel.ThemesOverlayCss, (_event, css: string) => overlayThemes.updateCss(typeof css === "string" ? css : ""));
 
     ipcMain.handle(IpcChannel.ClipsSearchGames, (_event, query: string, authHeader?: string) => searchGameCategories(query, authHeader));
     ipcMain.handle(IpcChannel.ClipsMoveFile, (_event, input: ClipMoveInput) =>

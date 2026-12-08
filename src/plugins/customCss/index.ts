@@ -1,4 +1,5 @@
 import { definePlugin } from "@shared/plugin";
+import { scheduleOverlayThemeSync } from "@renderer/overlayTheme";
 import { styles } from "@renderer/styleRegistry";
 import { CSS_UPDATE_EVENT, READ_CSS_HANDLER } from "./protocol";
 
@@ -11,7 +12,10 @@ export default definePlugin({
     category: "Appearance",
     enabledByDefault: true,
     async start({ channel }) {
-        const apply = (css: unknown): void => styles.set(STYLE_ID, String(css));
+        const apply = (css: unknown): void => {
+            styles.set(STYLE_ID, String(css));
+            scheduleOverlayThemeSync();
+        };
         unsubscribe = channel.on(CSS_UPDATE_EVENT, apply);
         apply(await channel.invoke<string>(READ_CSS_HANDLER));
     },
@@ -19,5 +23,6 @@ export default definePlugin({
         unsubscribe?.();
         unsubscribe = undefined;
         styles.delete(STYLE_ID);
+        scheduleOverlayThemeSync();
     }
 });

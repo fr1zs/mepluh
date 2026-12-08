@@ -16,6 +16,7 @@ import { MainModulePatcher } from "./patching/mainModulePatcher";
 import { PatchLedger } from "./patching/patchLedger";
 import { PatchedFileProtocol } from "./patching/patchedFileProtocol";
 import { SettingsStore } from "./settingsStore";
+import { OverlayThemeSync } from "./themes/overlayThemeSync";
 import { ThemeService } from "./themes/themeService";
 
 const log = new Logger("main");
@@ -32,9 +33,10 @@ try {
     const fileProtocol = new PatchedFileProtocol(new SourcePatcher(enabled, "renderer"), ledger, log.child("patcher"));
     const blocker = new RequestBlocker(runtime.blocklists, log.child("network"));
     const themes = new ThemeService({ builtin: paths.builtinThemes, local: paths.themes }, log.child("themes"));
+    const overlayThemes = new OverlayThemeSync(log.child("overlay-themes"));
 
     globalThis.MepluhMain = { plugin: name => runtime.hooksOf(name) };
-    registerIpcBridge({ paths, store, runtime, patches: ledger, themes });
+    registerIpcBridge({ paths, store, runtime, patches: ledger, themes, overlayThemes });
     new MainModulePatcher(new SourcePatcher(enabled, "main"), ledger).hook();
     fileProtocol.hook();
     new NodeRequestGuard(blocker.urls, log.child("network:node")).install();
@@ -44,6 +46,7 @@ try {
         session.defaultSession.registerPreloadScript({ id: PRELOAD_ID, type: "frame", filePath: paths.preload });
         fileProtocol.installFallback();
         runtime.start();
+        overlayThemes.start();
         themes.watch(() => runtime.broadcastCore(IpcChannel.ThemesChanged));
         log.info(`Loaded ${enabled.length}/${plugins.length} plugins:`, enabled.map(plugin => plugin.name).join(", "));
     });
