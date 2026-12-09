@@ -13,14 +13,14 @@ const StringControl = ({ value, onCommit }: { readonly value: string; readonly o
     const { React, components } = medalUi();
     const [draft, setDraft] = React.useState(value);
     return (
-        <components.Input
-            value={draft}
-            inputHeight="medium"
-            spellCheck={false}
-            className="w-60"
-            onChange={event => setDraft(event.currentTarget.value)}
-            onBlur={() => draft !== value && onCommit(draft)}
-        />
+        <components.InputGroup className="w-60">
+            <components.InputGroupInput
+                value={draft}
+                spellCheck={false}
+                onChange={event => setDraft(event.target.value)}
+                onBlur={() => draft !== value && onCommit(draft)}
+            />
+        </components.InputGroup>
     );
 };
 

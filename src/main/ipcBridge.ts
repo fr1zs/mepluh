@@ -398,6 +398,7 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes, over
         const updaterScript = join(tmpdir(), "mepluh-updater.ps1");
         const scriptContent = [
             `$ErrorActionPreference = "Stop"`,
+            `Set-Location -LiteralPath $env:TEMP`,
             `Write-Host "Waiting for Medal to close..." -ForegroundColor Cyan`,
             `Start-Sleep -Seconds 2`,
             `Stop-Process -Name "Medal" -Force -ErrorAction SilentlyContinue`,
@@ -444,7 +445,7 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes, over
         const child = spawn(
             "cmd.exe",
             ["/c", "start", '"Mepluh Updater"', "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", updaterScript],
-            { detached: true, stdio: "ignore", windowsVerbatimArguments: true }
+            { cwd: tmpdir(), detached: true, stdio: "ignore", windowsVerbatimArguments: true }
         );
         child.unref();
 

@@ -13,6 +13,7 @@ const MEPLUH_TAB_BADGE_ATTR = "data-mepluh-tab-badge";
 const UPDATE_BADGE_STYLE_ID = "mepluh-update-badge-style";
 
 let badgeObserver: MutationObserver | undefined;
+let badgeRafId: number | undefined;
 let unsubscribeUpdate: (() => void) | undefined;
 let isSyncingBadges = false;
 
@@ -165,13 +166,23 @@ export default definePlugin({
             syncUpdateBadges(updateAvailable);
         });
 
-        badgeObserver = new MutationObserver(() => {
-            if (updateAvailable) syncUpdateBadges(true);
-        });
+        const scheduleBadgeSync = (): void => {
+            if (!updateAvailable || badgeRafId !== undefined) return;
+            badgeRafId = requestAnimationFrame(() => {
+                badgeRafId = undefined;
+                if (updateAvailable) syncUpdateBadges(true);
+            });
+        };
+
+        badgeObserver = new MutationObserver(scheduleBadgeSync);
         badgeObserver.observe(document, { childList: true, subtree: true });
         if (document.documentElement) syncUpdateBadges(updateAvailable);
     },
     stop() {
+        if (badgeRafId !== undefined) {
+            cancelAnimationFrame(badgeRafId);
+            badgeRafId = undefined;
+        }
         badgeObserver?.disconnect();
         badgeObserver = undefined;
         unsubscribeUpdate?.();

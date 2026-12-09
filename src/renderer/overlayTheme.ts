@@ -37,6 +37,7 @@ const OVERLAY_COLOR_VARS = [
 ] as const;
 
 let syncTimer: number | undefined;
+let lastSentCss: string | null = null;
 
 const getActiveThemeStyles = (): HTMLStyleElement[] =>
     Array.from(document.querySelectorAll<HTMLStyleElement>("style[data-mepluh]")).filter(el => {
@@ -92,6 +93,8 @@ export const scheduleOverlayThemeSync = (): void => {
         syncTimer = undefined;
         void whenDomReady().then(() => {
             const css = buildOverlayThemeCss();
+            if (css === lastSentCss) return;
+            lastSentCss = css;
             void MepluhNative.themes.syncOverlayCss(css);
         });
     }, 80);

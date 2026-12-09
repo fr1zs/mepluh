@@ -84,6 +84,8 @@ const SKIP_PARENT_TAGS = new Set(["SCRIPT", "STYLE", "TEXTAREA", "NOSCRIPT", "TE
 const BUILD_MARKER = "footer-hint-v14";
 
 let hintObserver: MutationObserver | undefined;
+let hintRafId: number | undefined;
+let blurStopTimer: number | undefined;
 let isUpdatingHints = false;
 const originalContainers = new Map<HTMLElement, string>();
 
@@ -173,6 +175,10 @@ const syncFooterHints = (step: number): void => {
             }
         }
 
+        if (!(document.body ?? document.documentElement).textContent?.includes(HINT_PHRASE)) {
+            return;
+        }
+
         const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
             if (!node.nodeValue || !node.nodeValue.includes(HINT_PHRASE)) continue;
@@ -185,7 +191,19 @@ const syncFooterHints = (step: number): void => {
     }
 };
 
+const scheduleFooterHints = (step: number): void => {
+    if (hintRafId !== undefined) return;
+    hintRafId = requestAnimationFrame(() => {
+        hintRafId = undefined;
+        syncFooterHints(step);
+    });
+};
+
 const restoreHints = (): void => {
+    if (hintRafId !== undefined) {
+        cancelAnimationFrame(hintRafId);
+        hintRafId = undefined;
+    }
     hintObserver?.disconnect();
     hintObserver = undefined;
     isUpdatingHints = true;
@@ -307,7 +325,8 @@ export default definePlugin({
 
         blurIfAutofocused(document.activeElement);
         blurPollTimer = window.setInterval(() => blurIfAutofocused(document.activeElement), 250);
-        window.setTimeout(() => {
+        blurStopTimer = window.setTimeout(() => {
+            blurStopTimer = undefined;
             if (blurPollTimer !== undefined) {
                 window.clearInterval(blurPollTimer);
                 blurPollTimer = undefined;
@@ -315,13 +334,17 @@ export default definePlugin({
         }, 4000);
 
         hintObserver = new MutationObserver(() => {
-            syncFooterHints(step);
+            scheduleFooterHints(step);
         });
-        hintObserver.observe(document, { childList: true, subtree: true, characterData: true });
+        hintObserver.observe(document, { childList: true, subtree: true });
         syncFooterHints(step);
         console.info(`[ArrowSeek] footer hint rewrite is active (${BUILD_MARKER}, ${step}s)`);
     },
     stop() {
+        if (blurStopTimer !== undefined) {
+            window.clearTimeout(blurStopTimer);
+            blurStopTimer = undefined;
+        }
         if (blurPollTimer !== undefined) {
             window.clearInterval(blurPollTimer);
             blurPollTimer = undefined;

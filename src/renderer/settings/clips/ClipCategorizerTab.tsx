@@ -218,6 +218,8 @@ const ClipCard = ({ clip, checked, disabled, onToggle, onPreview }: ClipCardProp
                     <img
                         src={toFileUrl(clip.thumbnailPath)}
                         alt={clip.title}
+                        loading="lazy"
+                        decoding="async"
                         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                     />
                 ) : (

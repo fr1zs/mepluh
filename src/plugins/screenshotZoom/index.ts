@@ -24,6 +24,7 @@ let mouseLeaveHandler: ((event: MouseEvent) => void) | undefined;
 let windowBlurHandler: (() => void) | undefined;
 let keyDownHandler: ((event: KeyboardEvent) => void) | undefined;
 let domObserver: MutationObserver | undefined;
+let syncRafId: number | undefined;
 let copyFeedbackTimer: number | undefined;
 let zoomBadgeTimer: number | undefined;
 let mouseIdleTimer: number | undefined;
@@ -752,11 +753,23 @@ export default definePlugin({
         window.addEventListener("blur", windowBlurHandler, true);
         window.addEventListener("keydown", keyDownHandler, true);
 
-        domObserver = new MutationObserver(() => syncScreenshotUI());
+        const scheduleScreenshotSync = (): void => {
+            if (syncRafId !== undefined) return;
+            syncRafId = requestAnimationFrame(() => {
+                syncRafId = undefined;
+                syncScreenshotUI();
+            });
+        };
+
+        domObserver = new MutationObserver(scheduleScreenshotSync);
         domObserver.observe(document, { childList: true, subtree: true });
         if (document.documentElement) syncScreenshotUI();
     },
     stop() {
+        if (syncRafId !== undefined) {
+            cancelAnimationFrame(syncRafId);
+            syncRafId = undefined;
+        }
         domObserver?.disconnect();
         domObserver = undefined;
 

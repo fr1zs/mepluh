@@ -29,6 +29,10 @@ interface DetectedSettings {
 type UiState = "configured" | "unconfigured";
 
 let rafId: number | undefined;
+let intervalId: number | undefined;
+let uiObserver: MutationObserver | undefined;
+let settingsEventHandler: ((event: Event) => void) | undefined;
+let lastStoreScanAt = 0;
 let currentState: UiState = "unconfigured";
 let latestAutoSettings: DetectedSettings | null = null;
 
@@ -197,10 +201,14 @@ const getSettingStates = (): DetectedSettings | null => {
         return domSettings;
     }
 
-    const storeSettings = scanGlobalStoresForSettings();
-    if (storeSettings) {
-        latestAutoSettings = storeSettings;
-        return storeSettings;
+    const now = Date.now();
+    if (latestAutoSettings === null || now - lastStoreScanAt >= 2000) {
+        lastStoreScanAt = now;
+        const storeSettings = scanGlobalStoresForSettings();
+        if (storeSettings) {
+            latestAutoSettings = storeSettings;
+            return storeSettings;
+        }
     }
 
     return latestAutoSettings;
@@ -384,41 +392,79 @@ const scheduleUiSync = (): void => {
     rafId = requestAnimationFrame(runUiSync);
 };
 
-if (typeof document !== "undefined") {
-    const start = () => {
-        scheduleUiSync();
-        const target = document.getElementById("root") ?? document.body ?? document.documentElement;
-        new MutationObserver(scheduleUiSync).observe(target, { childList: true, subtree: true, attributes: true });
-        window.addEventListener(SETTINGS_EVENT_NAME, (event: Event) => {
-            const detail = (event as CustomEvent<Partial<DetectedSettings>>).detail;
-            if (detail && typeof detail.appStartOn === "boolean" && typeof detail.switchOnGameLaunchOff === "boolean") {
-                const monitorValue = String(detail.monitorValue ?? "").trim();
-                latestAutoSettings = {
-                    monitorSelected:
-                        typeof detail.monitorSelected === "boolean"
-                            ? detail.monitorSelected
-                            : monitorValue.length > 0 && monitorValue.toLowerCase() !== "none",
-                    monitorValue,
-                    appStartOn: detail.appStartOn,
-                    switchOnGameLaunchOff: detail.switchOnGameLaunchOff
-                };
-                scheduleUiSync();
-            }
+const startUiWatcher = (): void => {
+    scheduleUiSync();
+    const target = document.getElementById("root") ?? document.body ?? document.documentElement;
+    if (target) {
+        uiObserver = new MutationObserver(scheduleUiSync);
+        uiObserver.observe(target, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["aria-checked", "value", "data-state"]
         });
-        window.setInterval(scheduleUiSync, 2000);
-    };
-    if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", start, { once: true });
-    } else {
-        start();
     }
-}
+
+    settingsEventHandler = (event: Event) => {
+        const detail = (event as CustomEvent<Partial<DetectedSettings>>).detail;
+        if (detail && typeof detail.appStartOn === "boolean" && typeof detail.switchOnGameLaunchOff === "boolean") {
+            const monitorValue = String(detail.monitorValue ?? "").trim();
+            latestAutoSettings = {
+                monitorSelected:
+                    typeof detail.monitorSelected === "boolean"
+                        ? detail.monitorSelected
+                        : monitorValue.length > 0 && monitorValue.toLowerCase() !== "none",
+                monitorValue,
+                appStartOn: detail.appStartOn,
+                switchOnGameLaunchOff: detail.switchOnGameLaunchOff
+            };
+            scheduleUiSync();
+        }
+    };
+    window.addEventListener(SETTINGS_EVENT_NAME, settingsEventHandler);
+    intervalId = window.setInterval(scheduleUiSync, 2000);
+};
+
+const stopUiWatcher = (): void => {
+    if (rafId !== undefined) {
+        cancelAnimationFrame(rafId);
+        rafId = undefined;
+    }
+    if (intervalId !== undefined) {
+        window.clearInterval(intervalId);
+        intervalId = undefined;
+    }
+    uiObserver?.disconnect();
+    uiObserver = undefined;
+    if (settingsEventHandler) {
+        window.removeEventListener(SETTINGS_EVENT_NAME, settingsEventHandler);
+        settingsEventHandler = undefined;
+    }
+    document.getElementById(CONFIGURE_ID)?.remove();
+    document.getElementById(WARNING_ID)?.remove();
+    if (!isUpdateDotActive()) {
+        document.getElementById(SETTINGS_DOT_ID)?.remove();
+    }
+};
 
 export default definePlugin({
     name: "DesktopGameDetect",
     description: "Categorizes Screen Recording clips under the running game whenever Medal detects a game alongside desktop capture.",
     category: "Experimental",
     enabledByDefault: true,
+    start() {
+        if (typeof document === "undefined") return;
+        if (document.readyState === "loading") {
+            document.addEventListener("DOMContentLoaded", startUiWatcher, { once: true });
+        } else {
+            startUiWatcher();
+        }
+    },
+    stop() {
+        if (typeof document === "undefined") return;
+        document.removeEventListener("DOMContentLoaded", startUiWatcher);
+        stopUiWatcher();
+    },
     patches: [
         {
             find: "useGetCategoryPreviewBySlugQuery(",

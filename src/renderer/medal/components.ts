@@ -5,6 +5,7 @@ import type { Children, Component, JsxRuntime, MedalNode, ReactApi } from "./typ
 interface WrapperProps {
     readonly children?: Children;
     readonly className?: string;
+    readonly style?: Record<string, string | number>;
 }
 
 type ButtonVariant = "brand" | "primary" | "secondary" | "danger" | "ghost" | "outline";
@@ -64,6 +65,8 @@ export interface MedalComponents {
     readonly InputGroupInput: Component<{
         readonly value: string;
         readonly onChange: (event: { readonly target: HTMLInputElement }) => void;
+        readonly onBlur?: () => void;
+        readonly spellCheck?: boolean;
         readonly placeholder?: string;
         readonly className?: string;
     }>;
