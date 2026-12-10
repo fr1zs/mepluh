@@ -25,6 +25,7 @@ export const IpcChannel = {
     ThemesOverlayCss: "mepluh:themes:overlay-css",
     ClipsSearchGames: "mepluh:clips:search-games",
     ClipsMoveFile: "mepluh:clips:move-file",
+    ClipsCopyFile: "mepluh:clips:copy-file",
     PluginInvoke: "mepluh:plugin:invoke",
     PluginEvent: "mepluh:plugin:event"
 } as const;
@@ -85,6 +86,7 @@ export interface ClipMoveResult {
 export interface ClipsNative {
     searchGames(query: string, authHeader?: string): Promise<readonly GameCategoryOption[]>;
     moveClipFile(input: ClipMoveInput): Promise<ClipMoveResult>;
+    copyFile(filePath: string): Promise<boolean>;
 }
 
 export type PluginEventListener = (event: string, payload: unknown) => void;

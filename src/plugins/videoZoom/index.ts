@@ -1,4 +1,5 @@
 import { definePlugin } from "@shared/plugin";
+import { createShareDropdownController, type ShareDropdownController } from "../shareActions";
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 6;
@@ -32,6 +33,9 @@ let zoomBadgeTimer: number | undefined;
 
 let pendingFsObserver: MutationObserver | undefined;
 let pendingFsTimer: number | undefined;
+let shareObserver: MutationObserver | undefined;
+let shareRafId: number | undefined;
+let shareController: ShareDropdownController | undefined;
 
 let origRequestFullscreen: ((options?: FullscreenOptions) => Promise<void>) | undefined;
 let origWebkitRequestFullscreen: (() => void) | undefined;
@@ -436,22 +440,124 @@ const openMedalPlayerInWindowFullscreen = (card: HTMLElement): void => {
     }, 0);
 };
 
+const isViewingVideo = (): boolean =>
+    getVisibleMedalPlayer() !== null && document.querySelector('[class*="group/screenshot"]') === null;
+
+const getActiveVideoFilePath = (): string | null => {
+    const player = getVisibleMedalPlayer();
+    const video = player?.video ?? activeVideo;
+    if (!video) return null;
+    const rawSrc = video.currentSrc || video.src || video.querySelector("source")?.src || "";
+    if (!rawSrc) return null;
+    try {
+        const url = new URL(rawSrc);
+        if (url.protocol !== "file:") return null;
+        let filePath = decodeURIComponent(url.pathname);
+        if (/^\/[a-zA-Z]:/.test(filePath)) filePath = filePath.slice(1);
+        return filePath.replace(/\//g, "\\");
+    } catch {
+        return null;
+    }
+};
+
 export default definePlugin({
-    name: "VideoZoom",
-    description: "Scroll-wheel zoom and pan on videos, and window-only fullscreen.",
+    name: "VideoFixes",
+    description: "Scroll-wheel zoom and pan on videos, optional window-only fullscreen, and Copy Link / Copy File in the share dropdown.",
     category: "Experimental",
     enabledByDefault: true,
-    start() {
-        injectStyle();
+    options: {
+        enableZoom: {
+            type: "boolean",
+            label: "Zoom & pan",
+            description: "Use the scroll wheel to zoom in/out and drag to pan videos.",
+            default: true
+        },
+        windowFullscreen: {
+            type: "boolean",
+            label: "Window-only fullscreen",
+            description: "Expand videos to fill the Medal window instead of the whole screen.",
+            default: true
+        },
+        shareDropdownActions: {
+            type: "boolean",
+            label: "Copy Link & Copy File in share dropdown",
+            description: "Adds Copy File to the share dropdown and lets both Copy Link and Copy File be set as default.",
+            default: true
+        },
+        defaultShareAction: {
+            type: "select",
+            label: "Initial default share button",
+            description: "Which action the main share button starts as (can also be changed anytime via Set as default in the dropdown).",
+            default: "video-copy-link",
+            choices: [
+                { value: "video-copy-link", label: "Copy Link" },
+                { value: "video-copy-file", label: "Copy File" },
+                { value: "native", label: "Medal default" }
+            ]
+        }
+    },
+    start({ options }) {
+        const enableZoom = options.enableZoom;
+        const windowFullscreen = options.windowFullscreen;
+
+        if (document.head) {
+            injectStyle();
+        } else {
+            document.addEventListener("DOMContentLoaded", injectStyle, { once: true });
+        }
+
+        if (options.shareDropdownActions) {
+            shareController = createShareDropdownController({
+                storageKey: "mepluh-video-default-share-action",
+                initialDefaultId: options.defaultShareAction,
+                isActiveMedia: isViewingVideo,
+                actions: [
+                    {
+                        id: "video-copy-link",
+                        label: "Copy Link",
+                        iconShape: "link",
+                        isNativeLink: true,
+                        execute: ({ triggerNativeLink }) => triggerNativeLink()
+                    },
+                    {
+                        id: "video-copy-file",
+                        label: "Copy File",
+                        iconShape: "copy",
+                        execute: async ({ setFeedback }) => {
+                            const filePath = getActiveVideoFilePath();
+                            if (!filePath) return;
+                            try {
+                                const ok = await MepluhNative.clips.copyFile(filePath);
+                                if (ok) setFeedback("Copied!", "check");
+                            } catch (error) {
+                                console.error("[VideoFixes] Failed to copy video file:", error);
+                            }
+                        }
+                    }
+                ]
+            });
+
+            const scheduleShareSync = (mutations?: readonly MutationRecord[]): void => {
+                if (mutations && !mutations.some(m => m.addedNodes.length > 0 || m.removedNodes.length > 0)) return;
+                if (shareRafId !== undefined) return;
+                shareRafId = requestAnimationFrame(() => {
+                    shareRafId = undefined;
+                    shareController?.sync();
+                });
+            };
+            shareObserver = new MutationObserver(scheduleShareSync);
+            shareObserver.observe(document, { childList: true, subtree: true });
+            if (document.documentElement) shareController.sync();
+        }
 
         const proto = Element.prototype as Element & {
             requestFullscreen?: (options?: FullscreenOptions) => Promise<void>;
             webkitRequestFullscreen?: () => void;
         };
 
-        if (typeof proto.requestFullscreen === "function" && !origRequestFullscreen) {
+        if (windowFullscreen && typeof proto.requestFullscreen === "function" && !origRequestFullscreen) {
             origRequestFullscreen = proto.requestFullscreen;
-            proto.requestFullscreen = function (this: Element, options?: FullscreenOptions): Promise<void> {
+            proto.requestFullscreen = function (this: Element, fsOptions?: FullscreenOptions): Promise<void> {
                 const card = closestDeep(this, LIBRARY_CARD_SELECTOR);
                 if (card) {
                     openMedalPlayerInWindowFullscreen(card);
@@ -463,11 +569,11 @@ export default definePlugin({
                     setWindowFullscreen(player.root, !isFs);
                     return Promise.resolve();
                 }
-                return origRequestFullscreen!.call(this, options);
+                return origRequestFullscreen!.call(this, fsOptions);
             };
         }
 
-        if (typeof proto.webkitRequestFullscreen === "function" && !origWebkitRequestFullscreen) {
+        if (windowFullscreen && typeof proto.webkitRequestFullscreen === "function" && !origWebkitRequestFullscreen) {
             origWebkitRequestFullscreen = proto.webkitRequestFullscreen;
             proto.webkitRequestFullscreen = function (this: Element): void {
                 const card = closestDeep(this, LIBRARY_CARD_SELECTOR);
@@ -485,33 +591,39 @@ export default definePlugin({
             };
         }
 
-        fullscreenChangeHandler = (): void => {
-            const fsEl = document.fullscreenElement;
-            if (!fsEl) return;
-            const card = closestDeep(fsEl, LIBRARY_CARD_SELECTOR);
-            if (card) {
-                void document.exitFullscreen().catch(() => {});
-                openMedalPlayerInWindowFullscreen(card);
-                return;
-            }
-            const player = getExpandedPlayerFromElement(fsEl);
-            if (player) {
-                void document.exitFullscreen().catch(() => {});
-                setWindowFullscreen(player.root, true);
-            }
-        };
+        if (windowFullscreen) {
+            fullscreenChangeHandler = (): void => {
+                const fsEl = document.fullscreenElement;
+                if (!fsEl) return;
+                const card = closestDeep(fsEl, LIBRARY_CARD_SELECTOR);
+                if (card) {
+                    void document.exitFullscreen().catch(() => {});
+                    openMedalPlayerInWindowFullscreen(card);
+                    return;
+                }
+                const player = getExpandedPlayerFromElement(fsEl);
+                if (player) {
+                    void document.exitFullscreen().catch(() => {});
+                    setWindowFullscreen(player.root, true);
+                }
+            };
+        }
 
         pointerDownHandler = (event: PointerEvent): void => {
             if (event.button !== 0) return;
 
-            const fsBtn = findFullscreenButtonFromEvent(event);
-            if (fsBtn && (closestDeep(fsBtn, LIBRARY_CARD_SELECTOR) || getExpandedPlayerFromElement(fsBtn))) {
-                event.stopImmediatePropagation();
-                return;
+            if (shareController?.handlePointerEvent(event)) return;
+
+            if (windowFullscreen) {
+                const fsBtn = findFullscreenButtonFromEvent(event);
+                if (fsBtn && (closestDeep(fsBtn, LIBRARY_CARD_SELECTOR) || getExpandedPlayerFromElement(fsBtn))) {
+                    event.stopImmediatePropagation();
+                    return;
+                }
             }
 
             // Prevent Medal's hold-for-2x speed when panning a paused zoomed video
-            if (scale > 1) {
+            if (enableZoom && scale > 1) {
                 const player = getZoomablePlayerFromEvent(event);
                 if (player && player.video.paused) {
                     event.stopImmediatePropagation();
@@ -522,13 +634,17 @@ export default definePlugin({
         pointerUpHandler = (event: PointerEvent): void => {
             if (event.button !== 0) return;
 
-            const fsBtn = findFullscreenButtonFromEvent(event);
-            if (fsBtn && (closestDeep(fsBtn, LIBRARY_CARD_SELECTOR) || getExpandedPlayerFromElement(fsBtn))) {
-                event.stopImmediatePropagation();
-                return;
+            if (shareController?.handlePointerEvent(event)) return;
+
+            if (windowFullscreen) {
+                const fsBtn = findFullscreenButtonFromEvent(event);
+                if (fsBtn && (closestDeep(fsBtn, LIBRARY_CARD_SELECTOR) || getExpandedPlayerFromElement(fsBtn))) {
+                    event.stopImmediatePropagation();
+                    return;
+                }
             }
 
-            if (scale > 1) {
+            if (enableZoom && scale > 1) {
                 const player = getZoomablePlayerFromEvent(event);
                 if (player && player.video.paused) {
                     event.stopImmediatePropagation();
@@ -539,126 +655,136 @@ export default definePlugin({
         clickHandler = (event: MouseEvent): void => {
             if (event.button !== 0) return;
 
+            if (shareController?.handlePrimaryClick(event)) return;
+
             const firstEl = event.composedPath().find((n): n is Element => n instanceof Element);
             if (!firstEl) return;
 
-            const zoomBadge = closestDeep(firstEl, `[${ZOOM_BADGE_ATTR}="true"]`);
-            if (zoomBadge) {
-                event.preventDefault();
-                event.stopImmediatePropagation();
-                if (scale > 1) resetZoom(true, true);
-                return;
-            }
-
-            const fsBtn = findFullscreenButtonFromEvent(event);
-            if (fsBtn) {
-                const card = closestDeep(fsBtn, LIBRARY_CARD_SELECTOR);
-                if (card) {
+            if (enableZoom) {
+                const zoomBadge = closestDeep(firstEl, `[${ZOOM_BADGE_ATTR}="true"]`);
+                if (zoomBadge) {
                     event.preventDefault();
                     event.stopImmediatePropagation();
-                    openMedalPlayerInWindowFullscreen(card);
-                    return;
-                }
-
-                const player = getExpandedPlayerFromElement(fsBtn);
-                if (player) {
-                    event.preventDefault();
-                    event.stopImmediatePropagation();
-                    const isFs = player.root.getAttribute(WINDOW_FS_ATTR) === "true";
-                    setWindowFullscreen(player.root, !isFs);
+                    if (scale > 1) resetZoom(true, true);
                     return;
                 }
             }
 
-            if (hasDragged) {
+            if (windowFullscreen) {
+                const fsBtn = findFullscreenButtonFromEvent(event);
+                if (fsBtn) {
+                    const card = closestDeep(fsBtn, LIBRARY_CARD_SELECTOR);
+                    if (card) {
+                        event.preventDefault();
+                        event.stopImmediatePropagation();
+                        openMedalPlayerInWindowFullscreen(card);
+                        return;
+                    }
+
+                    const player = getExpandedPlayerFromElement(fsBtn);
+                    if (player) {
+                        event.preventDefault();
+                        event.stopImmediatePropagation();
+                        const isFs = player.root.getAttribute(WINDOW_FS_ATTR) === "true";
+                        setWindowFullscreen(player.root, !isFs);
+                        return;
+                    }
+                }
+            }
+
+            if (enableZoom && hasDragged) {
                 hasDragged = false;
                 event.preventDefault();
                 event.stopImmediatePropagation();
             }
         };
 
-        wheelHandler = (event: WheelEvent): void => {
-            const player = getZoomablePlayerFromEvent(event);
-            if (!player) return;
+        if (enableZoom) {
+            wheelHandler = (event: WheelEvent): void => {
+                const player = getZoomablePlayerFromEvent(event);
+                if (!player) return;
 
-            event.preventDefault();
-            event.stopImmediatePropagation();
-
-            const delta = event.deltaY < 0 ? WHEEL_STEP : -WHEEL_STEP;
-            zoomAtPoint(player.root, player.video, scale + delta, event.clientX, event.clientY, false);
-        };
-
-        mouseDownHandler = (event: MouseEvent): void => {
-            if (event.button !== 0 || scale <= 1) return;
-            const player = getZoomablePlayerFromEvent(event);
-            if (!player || player.video !== activeVideo) return;
-
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            isDragging = true;
-            hasDragged = false;
-            startX = event.clientX - translateX;
-            startY = event.clientY - translateY;
-            applyTransform(player.root, player.video, false, false);
-        };
-
-        mouseMoveHandler = (event: MouseEvent): void => {
-            if (!isDragging || !activeVideo || !activeRoot) return;
-
-            const rawX = event.clientX - startX;
-            const rawY = event.clientY - startY;
-
-            if (Math.abs(rawX - translateX) > DRAG_THRESHOLD_PX || Math.abs(rawY - translateY) > DRAG_THRESHOLD_PX) {
-                hasDragged = true;
-            }
-
-            const clamped = clampTranslation(activeVideo, scale, rawX, rawY);
-            translateX = clamped.x;
-            translateY = clamped.y;
-            applyTransform(activeRoot, activeVideo, false, false);
-        };
-
-        mouseUpHandler = (event: MouseEvent): void => {
-            if (!isDragging) return;
-            isDragging = false;
-            if (activeVideo?.paused) {
+                event.preventDefault();
                 event.stopImmediatePropagation();
-            }
-            if (activeRoot && activeVideo) {
+
+                const delta = event.deltaY < 0 ? WHEEL_STEP : -WHEEL_STEP;
+                zoomAtPoint(player.root, player.video, scale + delta, event.clientX, event.clientY, false);
+            };
+
+            mouseDownHandler = (event: MouseEvent): void => {
+                if (event.button !== 0 || scale <= 1) return;
+                const player = getZoomablePlayerFromEvent(event);
+                if (!player || player.video !== activeVideo) return;
+
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                isDragging = true;
+                hasDragged = false;
+                startX = event.clientX - translateX;
+                startY = event.clientY - translateY;
+                applyTransform(player.root, player.video, false, false);
+            };
+
+            mouseMoveHandler = (event: MouseEvent): void => {
+                if (!isDragging || !activeVideo || !activeRoot) return;
+
+                const rawX = event.clientX - startX;
+                const rawY = event.clientY - startY;
+
+                if (Math.abs(rawX - translateX) > DRAG_THRESHOLD_PX || Math.abs(rawY - translateY) > DRAG_THRESHOLD_PX) {
+                    hasDragged = true;
+                }
+
+                const clamped = clampTranslation(activeVideo, scale, rawX, rawY);
+                translateX = clamped.x;
+                translateY = clamped.y;
                 applyTransform(activeRoot, activeVideo, false, false);
-            }
-        };
+            };
+
+            mouseUpHandler = (event: MouseEvent): void => {
+                if (!isDragging) return;
+                isDragging = false;
+                if (activeVideo?.paused) {
+                    event.stopImmediatePropagation();
+                }
+                if (activeRoot && activeVideo) {
+                    applyTransform(activeRoot, activeVideo, false, false);
+                }
+            };
+        }
 
         keyDownHandler = (event: KeyboardEvent): void => {
             if (event.key !== "Escape") return;
 
-            if (scale > 1) {
+            if (enableZoom && scale > 1) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 resetZoom(true, true);
                 return;
             }
 
-            const fsRoot = document.querySelector<HTMLElement>(`[${WINDOW_FS_ATTR}="true"]`);
-            if (fsRoot) {
-                if (openedFromLibrary) {
-                    setWindowFullscreen(fsRoot, false, false, false);
-                } else {
-                    event.preventDefault();
-                    event.stopImmediatePropagation();
-                    setWindowFullscreen(fsRoot, false, false, false);
+            if (windowFullscreen) {
+                const fsRoot = document.querySelector<HTMLElement>(`[${WINDOW_FS_ATTR}="true"]`);
+                if (fsRoot) {
+                    if (openedFromLibrary) {
+                        setWindowFullscreen(fsRoot, false, false, false);
+                    } else {
+                        event.preventDefault();
+                        event.stopImmediatePropagation();
+                        setWindowFullscreen(fsRoot, false, false, false);
+                    }
                 }
             }
         };
 
-        document.addEventListener("fullscreenchange", fullscreenChangeHandler, true);
+        if (fullscreenChangeHandler) document.addEventListener("fullscreenchange", fullscreenChangeHandler, true);
         window.addEventListener("pointerdown", pointerDownHandler, true);
         window.addEventListener("pointerup", pointerUpHandler, true);
         window.addEventListener("click", clickHandler, true);
-        window.addEventListener("wheel", wheelHandler, { capture: true, passive: false });
-        window.addEventListener("mousedown", mouseDownHandler, true);
-        window.addEventListener("mousemove", mouseMoveHandler, true);
-        window.addEventListener("mouseup", mouseUpHandler, true);
+        if (wheelHandler) window.addEventListener("wheel", wheelHandler, { capture: true, passive: false });
+        if (mouseDownHandler) window.addEventListener("mousedown", mouseDownHandler, true);
+        if (mouseMoveHandler) window.addEventListener("mousemove", mouseMoveHandler, true);
+        if (mouseUpHandler) window.addEventListener("mouseup", mouseUpHandler, true);
         window.addEventListener("keydown", keyDownHandler, true);
     },
     stop() {
@@ -678,11 +804,21 @@ export default definePlugin({
         clearPendingAutoFs();
         openedFromLibrary = false;
 
+        if (shareRafId !== undefined) {
+            cancelAnimationFrame(shareRafId);
+            shareRafId = undefined;
+        }
+        shareObserver?.disconnect();
+        shareObserver = undefined;
+        shareController?.destroy();
+        shareController = undefined;
+
         if (zoomBadgeTimer !== undefined) {
             window.clearTimeout(zoomBadgeTimer);
             zoomBadgeTimer = undefined;
         }
 
+        document.removeEventListener("DOMContentLoaded", injectStyle);
         document.querySelectorAll<HTMLElement>(`[${WINDOW_FS_ATTR}="true"]`).forEach(el => {
             el.removeAttribute(WINDOW_FS_ATTR);
         });

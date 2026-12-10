@@ -467,7 +467,7 @@ export default definePlugin({
     },
     patches: [
         {
-            find: "useGetCategoryPreviewBySlugQuery(",
+            find: /\{currentGameToDisplay:\i,recorderMode:\i\}/,
             replacement: [
                 {
                     match: /(\i)=\(\{currentGameToDisplay:(\i),recorderMode:(\i)\}\)=>\{const\[(\i),(\i)\]=\(0,(\i)\.useState\)\(!1\),\[(\i),(\i)\]=\(0,\6\.useState\)\(null\),\{api:(\i)\}=(\i)\(\),\{currentData:(\i)\}=\9\.useGetCategoryPreviewBySlugQuery\(\2\?\.slug\?\?(\i)\),(\i)=\11\?\.steamGame\?\.libraryHeroUrl\|\|\2\?\.categoryThumbnail,/,

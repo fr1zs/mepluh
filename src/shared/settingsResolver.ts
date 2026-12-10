@@ -27,8 +27,23 @@ export const resolveThemeSettings = (stored: Partial<ThemeSettings> | undefined)
     links: [...new Set(strings(stored?.links ?? DEFAULT_THEME_SETTINGS.links).map(link => link.trim()).filter(Boolean))]
 });
 
+const PLUGIN_ALIASES: Readonly<Record<string, string>> = {
+    ScreenshotFixes: "ScreenshotZoom",
+    VideoFixes: "VideoZoom"
+};
+
+const storedPluginFor = (
+    name: string,
+    stored: Readonly<Record<string, Partial<PluginSettings>>> | undefined
+): Partial<PluginSettings> | undefined => {
+    const direct = stored?.[name];
+    if (direct !== undefined) return direct;
+    const legacy = PLUGIN_ALIASES[name];
+    return legacy ? stored?.[legacy] : undefined;
+};
+
 export const resolveSnapshot = (plugins: readonly PluginDefinition[], stored: Partial<SettingsSnapshot> | undefined): SettingsSnapshot => ({
-    plugins: Object.fromEntries(plugins.map(plugin => [plugin.name, resolvePluginSettings(plugin, stored?.plugins?.[plugin.name])])),
+    plugins: Object.fromEntries(plugins.map(plugin => [plugin.name, resolvePluginSettings(plugin, storedPluginFor(plugin.name, stored?.plugins))])),
     themes: resolveThemeSettings(stored?.themes)
 });
 

@@ -10,18 +10,18 @@ interface PluginCardProps {
 }
 
 const SettingsButton = ({ onClick }: { readonly onClick: () => void }) => {
-    const { Button, Icon, Tooltip, TooltipTrigger, TooltipContent } = medalUi().components;
+    const { Icon } = medalUi().components;
     return (
-        <Tooltip>
-            <TooltipTrigger
-                render={
-                    <Button variant="ghost" size="sm" onClick={onClick}>
-                        <Icon shape="settings-filled" size={16} />
-                    </Button>
-                }
-            />
-            <TooltipContent side="top">Plugin settings</TooltipContent>
-        </Tooltip>
+        <button
+            type="button"
+            title="Plugin settings"
+            aria-label="Plugin settings"
+            onClick={onClick}
+            className="inline-flex cursor-pointer items-center justify-center border-0 bg-transparent p-1.5 text-foreground-300 transition-colors hover:text-foreground-0"
+            style={{ background: "transparent", border: "none" }}
+        >
+            <Icon shape="settings-filled" size={16} />
+        </button>
     );
 };
 

@@ -8,6 +8,7 @@ const describe: Readonly<Record<InjectionState, string>> = {
     "missing-medal": "Medal is not installed",
     clean: `Medal is installed without ${MOD_NAME}`,
     injected: `${MOD_NAME} is injected`,
+    stale: `Medal updated over ${MOD_NAME}; run install to re-inject`,
     foreign: "Medal's app.asar was modified by another tool"
 };
 

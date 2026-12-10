@@ -124,7 +124,7 @@ const findFooterContainer = (textNode: Text): HTMLElement | null => {
     return textNode.parentElement;
 };
 
-const buildFooterHint = (container: HTMLElement, step: number, showClipPart: boolean): void => {
+const buildFooterHint = (container: HTMLElement, step: number, showClipPart: boolean, swapArrows: boolean): void => {
     if (!originalContainers.has(container)) {
         originalContainers.set(container, container.innerHTML);
     }
@@ -137,17 +137,22 @@ const buildFooterHint = (container: HTMLElement, step: number, showClipPart: boo
     const arrowRightOriginal = children[1] ?? null;
     const deleteIconOriginal = children[2] ?? null;
 
+    const navFirst = swapArrows ? arrowLeftOriginal?.cloneNode(true) : arrowLeftOriginal ? makeVerticalIcon(arrowLeftOriginal, "up") : null;
+    const navSecond = swapArrows ? arrowRightOriginal?.cloneNode(true) : arrowRightOriginal ? makeVerticalIcon(arrowRightOriginal, "down") : null;
+    const seekFirst = swapArrows ? (arrowLeftOriginal ? makeVerticalIcon(arrowLeftOriginal, "up") : null) : arrowLeftOriginal?.cloneNode(true);
+    const seekSecond = swapArrows ? (arrowRightOriginal ? makeVerticalIcon(arrowRightOriginal, "down") : null) : arrowRightOriginal?.cloneNode(true);
+
     const nodes: Node[] = [document.createTextNode("Use ")];
-    if (arrowLeftOriginal) nodes.push(makeVerticalIcon(arrowLeftOriginal, "up"));
+    if (navFirst) nodes.push(navFirst);
     nodes.push(document.createTextNode(" and "));
-    if (arrowRightOriginal) nodes.push(makeVerticalIcon(arrowRightOriginal, "down"));
+    if (navSecond) nodes.push(navSecond);
     nodes.push(document.createTextNode(" to navigate between media. "));
 
     if (showClipPart) {
         const unit = step === 1 ? "second" : "seconds";
-        if (arrowLeftOriginal) nodes.push(arrowLeftOriginal.cloneNode(true));
+        if (seekFirst) nodes.push(seekFirst);
         nodes.push(document.createTextNode(" and "));
-        if (arrowRightOriginal) nodes.push(arrowRightOriginal.cloneNode(true));
+        if (seekSecond) nodes.push(seekSecond);
         nodes.push(document.createTextNode(` to seek ${step} ${unit}. `));
     }
 
@@ -155,15 +160,15 @@ const buildFooterHint = (container: HTMLElement, step: number, showClipPart: boo
     nodes.push(document.createTextNode(" to delete."));
 
     container.replaceChildren(...nodes);
-    container.setAttribute(CUSTOM_HINT_ATTR, showClipPart ? "clip" : "media");
+    container.setAttribute(CUSTOM_HINT_ATTR, `${showClipPart ? "clip" : "media"}:${step}:${swapArrows ? "swapped" : "default"}`);
 };
 
-const syncFooterHints = (step: number): void => {
+const syncFooterHints = (step: number, swapArrows: boolean): void => {
     if (!document.documentElement || isUpdatingHints) return;
     isUpdatingHints = true;
     try {
         const showClipPart = !isViewingScreenshot();
-        const desiredMode = showClipPart ? "clip" : "media";
+        const desiredMode = `${showClipPart ? "clip" : "media"}:${step}:${swapArrows ? "swapped" : "default"}`;
 
         for (const container of Array.from(document.querySelectorAll<HTMLElement>(`[${CUSTOM_HINT_ATTR}]`))) {
             if (!container.isConnected) {
@@ -171,7 +176,7 @@ const syncFooterHints = (step: number): void => {
                 continue;
             }
             if (container.getAttribute(CUSTOM_HINT_ATTR) !== desiredMode) {
-                buildFooterHint(container, step, showClipPart);
+                buildFooterHint(container, step, showClipPart, swapArrows);
             }
         }
 
@@ -184,18 +189,18 @@ const syncFooterHints = (step: number): void => {
             if (!node.nodeValue || !node.nodeValue.includes(HINT_PHRASE)) continue;
             const container = findFooterContainer(node);
             if (!container || container.hasAttribute(CUSTOM_HINT_ATTR)) continue;
-            buildFooterHint(container, step, showClipPart);
+            buildFooterHint(container, step, showClipPart, swapArrows);
         }
     } finally {
         isUpdatingHints = false;
     }
 };
 
-const scheduleFooterHints = (step: number): void => {
+const scheduleFooterHints = (step: number, swapArrows: boolean): void => {
     if (hintRafId !== undefined) return;
     hintRafId = requestAnimationFrame(() => {
         hintRafId = undefined;
-        syncFooterHints(step);
+        syncFooterHints(step, swapArrows);
     });
 };
 
@@ -230,13 +235,20 @@ export default definePlugin({
         seconds: {
             type: "string",
             label: "Skip length (seconds)",
-            description: "How far the Left/Right arrow keys seek in videos",
+            description: "How many seconds to seek forward or backward in videos.",
             default: "5"
+        },
+        swapArrows: {
+            type: "boolean",
+            label: "Flip Up/Down and Left/Right arrows",
+            description: "Use Left/Right to switch between media and Up/Down to seek in videos.",
+            default: false
         }
     },
     start({ options }) {
         const parsed = Number.parseFloat(options.seconds);
         const step = Number.isFinite(parsed) && parsed > 0 ? parsed : 5;
+        const swapArrows = options.swapArrows;
         let lastUserIntent = 0;
         let clickedTarget: EventTarget | null = null;
 
@@ -288,29 +300,33 @@ export default definePlugin({
             if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
             if (isTyping(event.target)) return;
 
-            if (isVertical) {
+            const isNavKey = swapArrows ? isHorizontal : isVertical;
+
+            if (isNavKey) {
                 if (!isInMediaViewer()) return;
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 if (isEmptyTextField(event.target)) event.target.blur();
-                triggerNativeMediaNavigation(event.key === "ArrowUp" ? "prev" : "next");
+                const isPrev = swapArrows ? event.key === "ArrowLeft" : event.key === "ArrowUp";
+                triggerNativeMediaNavigation(isPrev ? "prev" : "next");
                 return;
             }
 
-            // Left/Right are exclusively for video seeking inside the media viewer.
+            // Seek keys (Left/Right by default, Up/Down when flipped).
             const video = findVideo();
             if (video) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 if (isEmptyTextField(event.target)) event.target.blur();
 
-                const delta = event.key === "ArrowRight" ? step : -step;
+                const isForward = swapArrows ? event.key === "ArrowUp" : event.key === "ArrowRight";
+                const delta = isForward ? step : -step;
                 const max = Number.isFinite(video.duration) ? video.duration : Infinity;
                 video.currentTime = Math.min(Math.max(video.currentTime + delta, 0), max);
                 return;
             }
 
-            // Block Left/Right from switching media when viewing a screenshot so navigation stays on Up/Down.
+            // Block seek keys from switching media when viewing a screenshot.
             if (isViewingScreenshot()) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
@@ -334,11 +350,11 @@ export default definePlugin({
         }, 4000);
 
         hintObserver = new MutationObserver(() => {
-            scheduleFooterHints(step);
+            scheduleFooterHints(step, swapArrows);
         });
         hintObserver.observe(document, { childList: true, subtree: true });
-        syncFooterHints(step);
-        console.info(`[ArrowSeek] footer hint rewrite is active (${BUILD_MARKER}, ${step}s)`);
+        syncFooterHints(step, swapArrows);
+        console.info(`[ArrowSeek] footer hint rewrite is active (${BUILD_MARKER}, ${step}s, swap=${swapArrows})`);
     },
     stop() {
         if (blurStopTimer !== undefined) {

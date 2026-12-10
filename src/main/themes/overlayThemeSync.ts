@@ -5,6 +5,7 @@ import { isOverlayFile } from "@shared/windows";
 export class OverlayThemeSync {
     private currentCss = "";
     private readonly insertedKeys = new Map<number, string>();
+    private readonly applyQueue = new Map<number, Promise<void>>();
     private readonly tracked = new Set<number>();
 
     public constructor(private readonly log: Logger) {}
@@ -24,6 +25,7 @@ export class OverlayThemeSync {
             contents.once("destroyed", () => {
                 this.tracked.delete(contents.id);
                 this.insertedKeys.delete(contents.id);
+                this.applyQueue.delete(contents.id);
             });
 
             syncIfOverlay();
@@ -41,7 +43,20 @@ export class OverlayThemeSync {
         await Promise.all(targets.map(contents => this.applyTo(contents)));
     }
 
-    private async applyTo(contents: WebContents): Promise<void> {
+    private applyTo(contents: WebContents): Promise<void> {
+        const id = contents.id;
+        const previous = this.applyQueue.get(id) ?? Promise.resolve();
+        const next = previous
+            .catch(() => undefined)
+            .then(() => this.applyNow(contents))
+            .finally(() => {
+                if (this.applyQueue.get(id) === next) this.applyQueue.delete(id);
+            });
+        this.applyQueue.set(id, next);
+        return next;
+    }
+
+    private async applyNow(contents: WebContents): Promise<void> {
         if (contents.isDestroyed()) return;
         const id = contents.id;
         const previousKey = this.insertedKeys.get(id);
@@ -50,9 +65,10 @@ export class OverlayThemeSync {
             await contents.removeInsertedCSS(previousKey).catch(() => undefined);
         }
 
-        if (!this.currentCss.trim()) return;
+        const css = this.currentCss;
+        if (!css.trim() || contents.isDestroyed()) return;
         try {
-            const key = await contents.insertCSS(this.currentCss);
+            const key = await contents.insertCSS(css);
             if (!contents.isDestroyed()) this.insertedKeys.set(id, key);
         } catch (error) {
             this.log.warn("Failed to apply overlay theme CSS", error);

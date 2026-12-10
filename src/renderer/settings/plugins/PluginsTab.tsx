@@ -1,10 +1,36 @@
 import { medalUi } from "../../medal/components";
+import type { RendererPluginManager } from "../../pluginManager";
 import type { SettingsContext } from "../context";
 import { usePluginManager } from "../hooks";
+import { Card } from "../ui/Card";
 import { RestartNotice } from "../ui/RestartNotice";
 import { TabPage } from "../ui/TabPage";
 import { PluginCard } from "./PluginCard";
 import { categoriesOf, filterPlugins, isStatusFilter, STATUS_FILTERS, type CategoryFilter, type StatusFilter } from "./pluginFilter";
+
+const UpdatePluginConflictNotice = ({ manager }: { readonly manager: RendererPluginManager }) => {
+    const { Button, Icon } = medalUi().components;
+    const noAutoUpdate = manager.plugins.find(plugin => plugin.name === "NoAutoUpdate");
+    const autoReinject = manager.plugins.find(plugin => plugin.name === "AutoReinject");
+    if (!noAutoUpdate || !autoReinject) return null;
+    if (!manager.settingsOf(noAutoUpdate).enabled || !manager.settingsOf(autoReinject).enabled) return null;
+
+    return (
+        <Card className="w-full">
+            <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                    <Icon shape="warning" size={20} className="shrink-0 text-warning-500" />
+                    <span className="text-sm text-foreground-0">
+                        <b>NoAutoUpdate</b> and <b>AutoReinject</b> are both enabled. While NoAutoUpdate blocks Medal updates, AutoReinject will stay idle.
+                    </span>
+                </div>
+                <Button variant="secondary" size="sm" className="shrink-0" onClick={() => void manager.setEnabled(noAutoUpdate, false)}>
+                    Disable NoAutoUpdate
+                </Button>
+            </div>
+        </Card>
+    );
+};
 
 const Toolbar = ({
     query,
@@ -55,6 +81,7 @@ export const createPluginsTab = ({ plugins: manager }: SettingsContext) => () =>
     return (
         <TabPage icon="shapes-filled" title="Plugins" description={`${manager.plugins.length} plugins. Toggle them here; patch-based plugins apply after a restart.`}>
             <RestartNotice manager={manager} />
+            <UpdatePluginConflictNotice manager={manager} />
             <Toolbar query={query} onQuery={setQuery} status={status} onStatus={setStatus} />
             <Tabs variant="pill" value={category} onValueChange={value => setCategory(categories.find(candidate => candidate === value) ?? "All")} className="w-full">
                 <TabsList>

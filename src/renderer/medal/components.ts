@@ -52,6 +52,8 @@ export interface MedalComponents {
         readonly onClick?: () => void;
         readonly disabled?: boolean;
         readonly className?: string;
+        readonly title?: string;
+        readonly "aria-label"?: string;
         readonly children?: Children;
     }>;
     readonly Notice: Component<WrapperProps>;
@@ -171,6 +173,8 @@ const resolveComponents = async (): Promise<MedalComponents> => {
                 return [key, await resolveSource(source)] as const;
             } catch (error) {
                 log.error(`Could not resolve ${key} (${source[0]}#${source[1]})`, error);
+                if (key === "Tooltip") return [key, ({ children }: { readonly children?: Children }) => children ?? null] as const;
+                if (key === "TooltipTrigger") return [key, ({ render }: { readonly render?: MedalNode }) => render ?? null] as const;
                 return [key, () => null] as const;
             }
         })

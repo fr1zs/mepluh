@@ -20,6 +20,14 @@ const statusBadge = (status: OnlineThemeStatus) => {
     }
 };
 
+const labelForLink = (link: string): string => {
+    try {
+        return new URL(link).pathname.split("/").pop() || link;
+    } catch {
+        return link;
+    }
+};
+
 const LinkStatus = ({ themes, link }: { readonly themes: ThemeManager; readonly link: string }) => {
     const { Row, Label, Description } = medalUi().components;
     const status = themes.statusOf(link);
@@ -28,7 +36,7 @@ const LinkStatus = ({ themes, link }: { readonly themes: ThemeManager; readonly 
             title={
                 <div className="flex min-w-0 items-center gap-2">
                     {statusBadge(status)}
-                    <Label className="truncate">{new URL(link).pathname.split("/").pop() || link}</Label>
+                    <Label className="truncate">{labelForLink(link)}</Label>
                 </div>
             }
             description={<Description className="truncate">{status.state === "failed" ? `${link} (${status.error})` : link}</Description>}

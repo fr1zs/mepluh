@@ -50,9 +50,31 @@ const useAutosave = (): readonly [SaveState, (css: string) => void, (css: string
 };
 
 const Editor = ({ initial, onReload }: { readonly initial: string; readonly onReload: () => void }) => {
-    const { Section, SectionTitle, Button, Icon, Badge } = medalUi().components;
+    const { React, components } = medalUi();
+    const { Section, SectionTitle, Button, Icon, Badge } = components;
     const [saveState, schedule, save] = useAutosave();
+    const latestCss = React.useRef(initial);
     const badge = saveBadges[saveState];
+
+    const handleChange = React.useCallback(
+        (css: string) => {
+            latestCss.current = css;
+            schedule(css);
+        },
+        [schedule]
+    );
+
+    const handleSave = React.useCallback(
+        (css: string) => {
+            latestCss.current = css;
+            save(css);
+        },
+        [save]
+    );
+
+    const handleCopy = React.useCallback(() => {
+        void runAction(() => navigator.clipboard.writeText(latestCss.current), "Copied custom.css to clipboard");
+    }, []);
 
     const header = (
         <div className="flex items-center justify-between gap-3">
@@ -61,6 +83,9 @@ const Editor = ({ initial, onReload }: { readonly initial: string; readonly onRe
                 <Badge variant={badge.variant}>{badge.label}</Badge>
             </div>
             <div className="flex items-center gap-2">
+                <Button variant="secondary" size="md" title="Copy CSS" aria-label="Copy CSS" onClick={handleCopy}>
+                    <Icon shape="copy" size={16} />
+                </Button>
                 <Button variant="secondary" size="md" onClick={() => void runAction(() => MepluhNative.openPath("customCss"), "Opened in your editor")}>
                     <Icon shape="external-link" size={16} />
                     Open externally
@@ -75,7 +100,7 @@ const Editor = ({ initial, onReload }: { readonly initial: string; readonly onRe
 
     return (
         <Section header={header}>
-            <MonacoEditor value={initial} language="css" onChange={schedule} onSave={save} />
+            <MonacoEditor value={initial} language="css" onChange={handleChange} onSave={handleSave} />
         </Section>
     );
 };

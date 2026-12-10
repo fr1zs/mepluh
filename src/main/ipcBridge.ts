@@ -29,9 +29,13 @@ const GITHUB_REPO_API = "https://api.github.com/repos/fr1zs/mepluh";
 const REPO_ZIP_URL = "https://github.com/fr1zs/mepluh/archive/refs/heads/main.zip";
 const UPDATE_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
 const CHANGELOG_CACHE_VERSION = 2;
+const MAX_README_INSPECTIONS = 8;
+
+const escapePsSingleQuoted = (value: string): string => value.replace(/'/g, "''");
 
 interface CachedChangelogFile extends PendingChangelog {
     readonly version?: number;
+    readonly sha?: string;
 }
 
 interface GitHubCommitItem {
@@ -206,11 +210,24 @@ const fetchAllCommitsUpTo = async (toSha: string): Promise<readonly ChangelogCom
         }
     }
 
-    // 2. Only inspect the few commits that actually touched README.md to see if they touched anything else
+    // 2. Only inspect commits that touched README.md and don't already look README-only by title,
+    // capped to avoid burning through GitHub's 60 req/hr unauthenticated rate limit.
     const readmeOnlyShas = new Set<string>();
-    const shasToInspect = [...readmeTouchingShas];
-    for (let i = 0; i < shasToInspect.length; i += 6) {
-        const batch = shasToInspect.slice(i, i + 6);
+    const shasToInspect: string[] = [];
+    for (const item of rawItems) {
+        const sha = item.sha?.trim() ?? "";
+        if (!sha || !readmeTouchingShas.has(sha)) continue;
+        const parsed = parseGitHubCommit(item);
+        if (parsed && isReadmeOnlyTitle(parsed.title)) {
+            readmeOnlyShas.add(sha);
+            continue;
+        }
+        shasToInspect.push(sha);
+        if (shasToInspect.length >= MAX_README_INSPECTIONS) break;
+    }
+
+    for (let i = 0; i < shasToInspect.length; i += 4) {
+        const batch = shasToInspect.slice(i, i + 4);
         await Promise.all(
             batch.map(async sha => {
                 if (await commitIsReadmeOnly(sha)) {
@@ -244,12 +261,13 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes, over
     const pendingChangelogFile = join(paths.data, ".pending-changelog.json");
     const cachedChangelogFile = join(paths.data, "changelog.json");
 
-    const readChangelogFile = (filePath: string, requireCurrentVersion = false): PendingChangelog | null => {
+    const readChangelogFile = (filePath: string, requireCurrentVersion = false, expectedSha?: string): PendingChangelog | null => {
         if (!existsSync(filePath)) return null;
         try {
             const raw = readFileSync(filePath, "utf8");
             const parsed = JSON.parse(raw) as CachedChangelogFile;
             if (requireCurrentVersion && parsed.version !== CHANGELOG_CACHE_VERSION) return null;
+            if (expectedSha && parsed.sha !== expectedSha) return null;
             return Array.isArray(parsed.commits) && parsed.commits.length > 0 ? { commits: parsed.commits } : null;
         } catch {
             return null;
@@ -360,7 +378,8 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes, over
     });
 
     ipcMain.handle(IpcChannel.GetChangelog, async (): Promise<PendingChangelog | null> => {
-        const cached = readChangelogFile(cachedChangelogFile, true);
+        const installedSha = existsSync(versionFile) ? readFileSync(versionFile, "utf8").trim() : "";
+        const cached = readChangelogFile(cachedChangelogFile, true, installedSha || undefined);
         if (cached) return cached;
 
         const latestSha = await fetchLatestMainSha();
@@ -368,7 +387,7 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes, over
         if (commits.length === 0) return null;
 
         mkdirSync(paths.data, { recursive: true });
-        const payload: CachedChangelogFile = { version: CHANGELOG_CACHE_VERSION, commits };
+        const payload: CachedChangelogFile = { version: CHANGELOG_CACHE_VERSION, sha: installedSha || latestSha, commits };
         writeFileSync(cachedChangelogFile, JSON.stringify(payload), "utf8");
         return { commits };
     });
@@ -388,7 +407,7 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes, over
         const commits = await fetchAllCommitsUpTo(latestSha);
         if (commits.length > 0) {
             mkdirSync(paths.data, { recursive: true });
-            const serialized = JSON.stringify({ version: CHANGELOG_CACHE_VERSION, commits } satisfies CachedChangelogFile);
+            const serialized = JSON.stringify({ version: CHANGELOG_CACHE_VERSION, sha: latestSha, commits } satisfies CachedChangelogFile);
             writeFileSync(pendingChangelogFile, serialized, "utf8");
             writeFileSync(cachedChangelogFile, serialized, "utf8");
         }
@@ -399,45 +418,72 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes, over
         const scriptContent = [
             `$ErrorActionPreference = "Stop"`,
             `Set-Location -LiteralPath $env:TEMP`,
-            `Write-Host "Waiting for Medal to close..." -ForegroundColor Cyan`,
-            `Start-Sleep -Seconds 2`,
-            `Stop-Process -Name "Medal" -Force -ErrorAction SilentlyContinue`,
-            `Start-Sleep -Seconds 1`,
-            `$env:Path += ";$env:USERPROFILE\\.bun\\bin"`,
-            `if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {`,
-            `    Write-Host "Installing Bun..." -ForegroundColor Cyan`,
-            `    $bunInstall = Join-Path $env:TEMP "bun-install.ps1"`,
-            `    Invoke-WebRequest -Uri "https://bun.sh/install.ps1" -OutFile $bunInstall`,
-            `    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $bunInstall`,
-            `    Remove-Item $bunInstall -Force -ErrorAction SilentlyContinue`,
+            `$Host.UI.RawUI.WindowTitle = "Mepluh Updater"`,
+            `$repoZipUrl = '${escapePsSingleQuoted(REPO_ZIP_URL)}'`,
+            `$dataDir = '${escapePsSingleQuoted(paths.data)}'`,
+            `$versionFile = '${escapePsSingleQuoted(versionFile)}'`,
+            `$availableFile = '${escapePsSingleQuoted(availableFile)}'`,
+            `$latestSha = '${escapePsSingleQuoted(latestSha)}'`,
+            `$squirrelUpdater = '${escapePsSingleQuoted(squirrelUpdater)}'`,
+            `$medalExe = '${escapePsSingleQuoted(medalExe)}'`,
+            `$failed = $false`,
+            `try {`,
+            `    Write-Host "Waiting for Medal to close..." -ForegroundColor Cyan`,
+            `    Start-Sleep -Seconds 2`,
+            `    Stop-Process -Name "Medal" -Force -ErrorAction SilentlyContinue`,
+            `    Start-Sleep -Seconds 1`,
             `    $env:Path += ";$env:USERPROFILE\\.bun\\bin"`,
+            `    if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {`,
+            `        Write-Host "Installing Bun..." -ForegroundColor Cyan`,
+            `        $bunInstall = Join-Path $env:TEMP "bun-install.ps1"`,
+            `        Invoke-WebRequest -Uri "https://bun.sh/install.ps1" -OutFile $bunInstall`,
+            `        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $bunInstall`,
+            `        Remove-Item -LiteralPath $bunInstall -Force -ErrorAction SilentlyContinue`,
+            `        $env:Path += ";$env:USERPROFILE\\.bun\\bin"`,
+            `    }`,
+            `    $dir = Join-Path $env:USERPROFILE "mepluh"`,
+            `    $zip = Join-Path $env:TEMP "mepluh.zip"`,
+            `    $extractTemp = Join-Path $env:TEMP "mepluh-extract"`,
+            `    Write-Host "Downloading latest Mepluh update..." -ForegroundColor Cyan`,
+            `    Invoke-WebRequest -Uri $repoZipUrl -OutFile $zip`,
+            `    Remove-Item -LiteralPath $extractTemp -Recurse -Force -ErrorAction SilentlyContinue`,
+            `    Expand-Archive -Path $zip -DestinationPath $extractTemp -Force`,
+            `    New-Item -ItemType Directory -Path $dir -Force | Out-Null`,
+            `    foreach ($stale in @("src", "scripts", "assets", "dist")) {`,
+            `        $stalePath = Join-Path $dir $stale`,
+            `        if (Test-Path -LiteralPath $stalePath) {`,
+            `            Remove-Item -LiteralPath $stalePath -Recurse -Force`,
+            `        }`,
+            `    }`,
+            `    Copy-Item -Path (Join-Path $extractTemp "mepluh-main\\*") -Destination $dir -Recurse -Force`,
+            `    Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue`,
+            `    Remove-Item -LiteralPath $extractTemp -Recurse -Force -ErrorAction SilentlyContinue`,
+            `    Set-Location -LiteralPath $dir`,
+            `    Write-Host "Installing dependencies and patching Medal..." -ForegroundColor Cyan`,
+            `    & bun install --no-progress`,
+            `    if ($LASTEXITCODE -ne 0) { throw "bun install failed with exit code $LASTEXITCODE" }`,
+            `    & bun run inject`,
+            `    if ($LASTEXITCODE -ne 0) { throw "bun run inject failed with exit code $LASTEXITCODE" }`,
+            `    New-Item -ItemType Directory -Path $dataDir -Force | Out-Null`,
+            `    Set-Content -LiteralPath $versionFile -Value $latestSha -NoNewline`,
+            `    Remove-Item -LiteralPath $availableFile -Force -ErrorAction SilentlyContinue`,
+            `    Write-Host "Update complete! Relaunching Medal..." -ForegroundColor Green`,
+            `    $launchCmd = if (Test-Path -LiteralPath $squirrelUpdater) {`,
+            `        '"' + $squirrelUpdater + '" --processStart Medal.exe'`,
+            `    } else {`,
+            `        '"' + $medalExe + '"'`,
+            `    }`,
+            `    Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $launchCmd } | Out-Null`,
+            `    Start-Sleep -Seconds 1`,
+            `} catch {`,
+            `    $failed = $true`,
+            `    Write-Host ""`,
+            `    Write-Host "Mepluh update failed: $($_.Exception.Message)" -ForegroundColor Red`,
+            `    Read-Host "Press Enter to close"`,
+            `} finally {`,
+            `    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue`,
             `}`,
-            `$dir = "$env:USERPROFILE\\mepluh"`,
-            `$zip = "$env:TEMP\\mepluh.zip"`,
-            `$extractTemp = "$env:TEMP\\mepluh-extract"`,
-            `Write-Host "Downloading latest Mepluh update..." -ForegroundColor Cyan`,
-            `Invoke-WebRequest -Uri "${REPO_ZIP_URL}" -OutFile $zip`,
-            `Remove-Item $extractTemp -Recurse -Force -ErrorAction SilentlyContinue`,
-            `Expand-Archive -Path $zip -DestinationPath $extractTemp -Force`,
-            `New-Item -ItemType Directory -Path $dir -Force | Out-Null`,
-            `Copy-Item -Path "$extractTemp\\mepluh-main\\*" -Destination $dir -Recurse -Force`,
-            `Remove-Item $zip, $extractTemp -Recurse -Force -ErrorAction SilentlyContinue`,
-            `Set-Location $dir`,
-            `Write-Host "Installing dependencies and patching Medal..." -ForegroundColor Cyan`,
-            `bun install --no-progress`,
-            `bun run inject`,
-            `New-Item -ItemType Directory -Path "${paths.data.replace(/\\/g, "\\\\")}" -Force | Out-Null`,
-            `Set-Content -Path "${versionFile.replace(/\\/g, "\\\\")}" -Value "${latestSha}" -NoNewline`,
-            `Remove-Item -Path "${availableFile.replace(/\\/g, "\\\\")}" -Force -ErrorAction SilentlyContinue`,
-            `Write-Host "Update complete! Relaunching Medal..." -ForegroundColor Green`,
-            `$launchCmd = if (Test-Path "${squirrelUpdater.replace(/\\/g, "\\\\")}") {`,
-            `    '"${squirrelUpdater.replace(/\\/g, "\\\\")}" --processStart Medal.exe'`,
-            `} else {`,
-            `    '"${medalExe.replace(/\\/g, "\\\\")}"'`,
-            `}`,
-            `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $launchCmd } | Out-Null`,
-            `Start-Sleep -Seconds 1`,
-            `exit 0`
+            `if ($failed) { exit 1 } else { exit 0 }`
         ].join("\r\n");
 
         writeFileSync(updaterScript, scriptContent, "utf8");
@@ -479,6 +525,25 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes, over
     ipcMain.handle(IpcChannel.ClipsSearchGames, (_event, query: string, authHeader?: string) => searchGameCategories(query, authHeader));
     ipcMain.handle(IpcChannel.ClipsMoveFile, (_event, input: ClipMoveInput) =>
         moveClipFile(input, Boolean(store.current.plugins.KeepEditsInGameFolder?.enabled))
+    );
+    ipcMain.handle(IpcChannel.ClipsCopyFile, (_event, rawPath: string) =>
+        new Promise<boolean>((resolve, reject) => {
+            const filePath = typeof rawPath === "string" ? rawPath.trim() : "";
+            if (!filePath || !existsSync(filePath)) {
+                reject(new Error(`File not found: ${filePath}`));
+                return;
+            }
+            const ps = spawn(
+                "powershell.exe",
+                ["-NoProfile", "-NonInteractive", "-Sta", "-Command", "Set-Clipboard -LiteralPath $env:MEPLUH_CLIP_PATH"],
+                { windowsHide: true, stdio: "ignore", env: { ...process.env, MEPLUH_CLIP_PATH: filePath } }
+            );
+            ps.once("error", reject);
+            ps.once("exit", code => {
+                if (code === 0) resolve(true);
+                else reject(new Error(`Set-Clipboard failed with code ${code ?? "unknown"}`));
+            });
+        })
     );
 
     ipcMain.handle(IpcChannel.PluginInvoke, (_event, plugin: string, handler: string, args: readonly unknown[]) => runtime.invoke(plugin, handler, args));

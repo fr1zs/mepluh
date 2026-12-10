@@ -67,7 +67,8 @@ const native: MepluhNative = {
     clips: {
         searchGames: (query: string, authHeader?: string) =>
             ipcRenderer.invoke(IpcChannel.ClipsSearchGames, query, authHeader) as Promise<readonly GameCategoryOption[]>,
-        moveClipFile: (input: ClipMoveInput) => ipcRenderer.invoke(IpcChannel.ClipsMoveFile, input) as Promise<ClipMoveResult>
+        moveClipFile: (input: ClipMoveInput) => ipcRenderer.invoke(IpcChannel.ClipsMoveFile, input) as Promise<ClipMoveResult>,
+        copyFile: (filePath: string) => ipcRenderer.invoke(IpcChannel.ClipsCopyFile, filePath) as Promise<boolean>
     },
     invoke: (plugin, handler, args) => ipcRenderer.invoke(IpcChannel.PluginInvoke, plugin, handler, args),
     subscribe

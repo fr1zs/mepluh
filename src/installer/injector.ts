@@ -6,7 +6,7 @@ import type { AsarPair, InstallLocations } from "./locations";
 import { stopMedal } from "./medalProcess";
 import { STUB_MARKER, stubFiles, type AppManifest } from "./stub";
 
-export type InjectionState = "missing-medal" | "clean" | "injected" | "foreign";
+export type InjectionState = "missing-medal" | "clean" | "injected" | "stale" | "foreign";
 
 const BUILD_ARTIFACTS = ["main.js", "preload.js", "renderer.js", "monaco/monaco.js", "monaco/monaco.css", "monaco/editor.worker.js", "monaco/css.worker.js"] as const;
 
@@ -18,15 +18,26 @@ const movePair = async (from: AsarPair, to: AsarPair): Promise<void> => {
     if (existsSync(from.unpacked)) await rename(from.unpacked, to.unpacked);
 };
 
+const removePair = async (pair: AsarPair): Promise<void> => {
+    await rm(pair.archive, { force: true });
+    if (existsSync(pair.unpacked)) await rm(pair.unpacked, { recursive: true, force: true });
+};
+
 export class Injector {
     public constructor(private readonly locations: InstallLocations) {}
 
     public async state(): Promise<InjectionState> {
         const { entry, relocated } = this.locations;
         if (!existsSync(entry.archive)) return "missing-medal";
-        const isStub = await readManifest(entry.archive).then(manifest => manifest[STUB_MARKER] === true, () => false);
-        if (isStub) return existsSync(relocated.archive) ? "injected" : "foreign";
-        return existsSync(relocated.archive) ? "foreign" : "clean";
+        const entryManifest = await readManifest(entry.archive).catch(() => undefined);
+        if (entryManifest?.[STUB_MARKER] === true) return existsSync(relocated.archive) ? "injected" : "foreign";
+        if (!existsSync(relocated.archive)) return "clean";
+
+        const relocatedManifest = await readManifest(relocated.archive).catch(() => undefined);
+        if (entryManifest?.name && relocatedManifest?.name === entryManifest.name && relocatedManifest[STUB_MARKER] !== true) {
+            return "stale";
+        }
+        return "foreign";
     }
 
     public async install(): Promise<void> {
@@ -37,13 +48,19 @@ export class Injector {
 
         await stopMedal();
         await this.deployPayload();
-        if (state === "clean") await movePair(this.locations.entry, this.locations.relocated);
+        if (state === "stale") await removePair(this.locations.relocated);
+        if (state === "clean" || state === "stale") await movePair(this.locations.entry, this.locations.relocated);
         await writeFlatAsar(this.locations.entry.archive, stubFiles(await readManifest(this.locations.relocated.archive), this.locations.payload));
     }
 
     public async uninstall(): Promise<boolean> {
         const state = await this.state();
         if (state === "foreign") throw new Error("Medal's resources were modified by something else, refusing to touch them");
+        if (state === "stale") {
+            await stopMedal();
+            await removePair(this.locations.relocated);
+            return true;
+        }
         if (state !== "injected") return false;
         await stopMedal();
         await rm(this.locations.entry.archive, { force: true });

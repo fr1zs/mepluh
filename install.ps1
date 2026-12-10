@@ -26,8 +26,14 @@ Invoke-WebRequest -Uri "https://github.com/fr1zs/mepluh/archive/refs/heads/main.
 Remove-Item $extractTemp -Recurse -Force -ErrorAction SilentlyContinue
 Expand-Archive -Path $zip -DestinationPath $extractTemp -Force
 
-# Replace old code while keeping user settings/themes if present
+# Replace old code while keeping node_modules for faster reinstalls
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
+foreach ($stale in @("src", "scripts", "assets", "dist")) {
+    $stalePath = Join-Path $dir $stale
+    if (Test-Path -LiteralPath $stalePath) {
+        Remove-Item -LiteralPath $stalePath -Recurse -Force
+    }
+}
 Copy-Item -Path "$extractTemp\mepluh-main\*" -Destination $dir -Recurse -Force
 
 Remove-Item $zip -Force -ErrorAction SilentlyContinue
@@ -36,8 +42,10 @@ Remove-Item $extractTemp -Recurse -Force -ErrorAction SilentlyContinue
 # Install dependencies and patch Medal
 Set-Location $dir
 Write-Host "Installing dependencies and patching Medal..." -ForegroundColor Cyan
-bun install --no-progress
-bun run inject
+& bun install --no-progress
+if ($LASTEXITCODE -ne 0) { throw "bun install failed with exit code $LASTEXITCODE" }
+& bun run inject
+if ($LASTEXITCODE -ne 0) { throw "bun run inject failed with exit code $LASTEXITCODE" }
 
 # Record the installed commit SHA and clear any pending update marker
 $mepluhData = Join-Path $env:APPDATA "Mepluh"

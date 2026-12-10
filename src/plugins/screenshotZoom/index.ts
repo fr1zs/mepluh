@@ -1,4 +1,5 @@
 import { definePlugin } from "@shared/plugin";
+import { createShareDropdownController, type ShareDropdownController } from "../shareActions";
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 6;
@@ -23,9 +24,10 @@ let mouseUpHandler: ((event: MouseEvent) => void) | undefined;
 let mouseLeaveHandler: ((event: MouseEvent) => void) | undefined;
 let windowBlurHandler: (() => void) | undefined;
 let keyDownHandler: ((event: KeyboardEvent) => void) | undefined;
+let fullscreenChangeHandler: (() => void) | undefined;
 let domObserver: MutationObserver | undefined;
+let shareController: ShareDropdownController | undefined;
 let syncRafId: number | undefined;
-let copyFeedbackTimer: number | undefined;
 let zoomBadgeTimer: number | undefined;
 let mouseIdleTimer: number | undefined;
 let isSyncing = false;
@@ -40,6 +42,11 @@ let startX = 0;
 let startY = 0;
 let isMouseIdle = false;
 let isZoomBadgeVisible = false;
+let currentOptions = {
+    enableZoom: true,
+    windowFullscreen: true,
+    copyButton: true
+};
 
 interface ScreenshotTarget {
     container: HTMLElement;
@@ -56,12 +63,16 @@ const injectStyle = (): void => {
     const style = document.createElement("style");
     style.id = STYLE_ID;
     style.textContent = `
-        [class*="group/screenshot"] > div:not([${FULLSCREEN_BTN_ATTR}]):not([${ZOOM_BADGE_ATTR}]),
+        ${
+            currentOptions.enableZoom
+                ? `[class*="group/screenshot"] > div:not([${FULLSCREEN_BTN_ATTR}]):not([${ZOOM_BADGE_ATTR}]),
         [class*="group-hover/screenshot"]:not([${FULLSCREEN_BTN_ATTR}]):not([${ZOOM_BADGE_ATTR}]) {
             display: none !important;
             visibility: hidden !important;
             opacity: 0 !important;
             pointer-events: none !important;
+        }`
+                : ""
         }
         [${FULLSCREEN_BTN_ATTR}="true"] {
             position: absolute;
@@ -344,11 +355,20 @@ const resetZoom = (smooth = true, announceZoom = true): void => {
 };
 
 const updateFullscreenButtonState = (btn: HTMLButtonElement, container: HTMLElement): void => {
-    const nextState = container.getAttribute(WINDOW_FS_ATTR) === "true" ? "fs" : "normal";
+    const isWindowFs = container.getAttribute(WINDOW_FS_ATTR) === "true";
+    const isNativeFs = document.fullscreenElement === container;
+    const isFs = isWindowFs || isNativeFs;
+    const nextState = isFs ? (isWindowFs ? "window-fs" : "native-fs") : currentOptions.windowFullscreen ? "normal-window" : "normal-screen";
     if (btn.dataset.fsState === nextState) return;
     btn.dataset.fsState = nextState;
-    btn.innerHTML = nextState === "fs" ? COMPRESS_SVG : EXPAND_SVG;
-    btn.title = nextState === "fs" ? "Exit window fullscreen" : "Expand to window";
+    btn.innerHTML = isFs ? COMPRESS_SVG : EXPAND_SVG;
+    btn.title = isFs
+        ? isWindowFs
+            ? "Exit window fullscreen"
+            : "Exit fullscreen"
+        : currentOptions.windowFullscreen
+          ? "Expand to window"
+          : "Fullscreen";
     btn.setAttribute("aria-label", btn.title);
 };
 
@@ -394,9 +414,18 @@ const setWindowFullscreen = (container: HTMLElement, enabled: boolean): void => 
     }
 };
 
-const toggleWindowFullscreen = (container: HTMLElement): void => {
-    const isCurrentlyFs = container.getAttribute(WINDOW_FS_ATTR) === "true";
-    setWindowFullscreen(container, !isCurrentlyFs);
+const toggleFullscreen = (container: HTMLElement): void => {
+    if (currentOptions.windowFullscreen) {
+        const isCurrentlyFs = container.getAttribute(WINDOW_FS_ATTR) === "true";
+        setWindowFullscreen(container, !isCurrentlyFs);
+        return;
+    }
+    resetZoom(false, false);
+    if (document.fullscreenElement === container) {
+        void document.exitFullscreen().catch(() => {});
+    } else if (typeof container.requestFullscreen === "function") {
+        void container.requestFullscreen().catch(() => {});
+    }
 };
 
 const zoomAtPoint = (
@@ -460,93 +489,111 @@ const copyScreenshotToClipboard = async (img: HTMLImageElement): Promise<boolean
     }
 };
 
-const setButtonLabel = (btn: HTMLButtonElement, label: string, iconShape: "copy" | "check"): void => {
-    const icon = btn.querySelector<HTMLElement>('[data-slot="standard-icon"]');
-    if (icon) {
-        icon.setAttribute("data-shape", iconShape);
-        icon.style.maskImage = `url("./src/assets/icons/standard/${iconShape}.svg")`;
-    }
-    for (const node of Array.from(btn.childNodes)) {
-        if (node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? "").trim().length > 0) {
-            node.nodeValue = label;
-            return;
-        }
-    }
-    btn.appendChild(document.createTextNode(label));
-};
-
-const restoreStoryButton = (btn: HTMLButtonElement): void => {
-    if (btn.dataset.mepluhCopyBtn !== "true") return;
-    delete btn.dataset.mepluhCopyBtn;
-    const icon = btn.querySelector<HTMLElement>('[data-slot="standard-icon"]');
-    if (icon) {
-        icon.setAttribute("data-shape", "stories");
-        icon.style.maskImage = 'url("./src/assets/icons/standard/stories.svg")';
-    }
-    for (const node of Array.from(btn.childNodes)) {
-        if (node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? "").trim().length > 0) {
-            node.nodeValue = "Add to Story";
-            return;
-        }
-    }
-};
-
 const syncScreenshotUI = (): void => {
     if (isSyncing) return;
     isSyncing = true;
     try {
-        injectStyle();
+        if (document.head) injectStyle();
         const active = getActiveScreenshot();
 
         if (active) {
             ensureOverlayControls(active.container);
         }
 
-        const buttons = document.querySelectorAll<HTMLButtonElement>('[data-slot="button-group"] > button[data-slot="button"]');
-        for (const btn of buttons) {
-            const isStoryBtn =
-                btn.dataset.mepluhCopyBtn === "true" ||
-                btn.textContent?.includes("Add to Story") ||
-                btn.querySelector('[data-shape="stories"]') !== null;
-
-            if (!isStoryBtn) continue;
-
-            if (active) {
-                if (btn.dataset.mepluhCopyBtn !== "true") {
-                    btn.dataset.mepluhCopyBtn = "true";
-                    setButtonLabel(btn, "Copy", "copy");
-                }
-            } else {
-                restoreStoryButton(btn);
-            }
-        }
+        shareController?.sync();
     } finally {
         isSyncing = false;
     }
 };
 
 export default definePlugin({
-    name: "ScreenshotZoom",
+    name: "ScreenshotFixes",
     description:
-        "Zoom and pan into screenshots on click/scroll, expand to fill the Medal window, and replace the duplicate Add to Story button with Copy.",
+        "Zoom and pan into screenshots on click/scroll, fullscreen (window or whole screen), and adds Copy to the share dropdown as default.",
     category: "Experimental",
     enabledByDefault: true,
     options: {
+        enableZoom: {
+            type: "boolean",
+            label: "Zoom & pan",
+            description: "Click or scroll to zoom and drag to pan screenshots instead of copying on click.",
+            default: true
+        },
         clickZoom: {
             type: "string",
             label: "Click zoom multiplier",
             description: "Zoom level when clicking a screenshot (e.g. 2.5)",
             default: "2.5"
+        },
+        windowFullscreen: {
+            type: "boolean",
+            label: "Window-only fullscreen",
+            description: "Expand screenshots to fill the Medal window instead of the whole screen.",
+            default: true
+        },
+        copyButton: {
+            type: "boolean",
+            label: "Copy in share dropdown",
+            description: "Adds Copy to the share dropdown (default from the start) and lets Create Link be set as default.",
+            default: true
         }
     },
     start({ options }) {
         const parsed = Number.parseFloat(options.clickZoom);
         const clickZoomLevel = Number.isFinite(parsed) && parsed > 1 ? Math.min(MAX_ZOOM, parsed) : 2.5;
+        currentOptions = {
+            enableZoom: options.enableZoom,
+            windowFullscreen: options.windowFullscreen,
+            copyButton: options.copyButton
+        };
 
-        injectStyle();
+        if (document.head) {
+            injectStyle();
+        } else {
+            document.addEventListener("DOMContentLoaded", injectStyle, { once: true });
+        }
+
+        if (currentOptions.copyButton) {
+            shareController = createShareDropdownController({
+                storageKey: "mepluh-screenshot-default-share-action",
+                initialDefaultId: "screenshot-copy",
+                isActiveMedia: () => getActiveScreenshot() !== null,
+                actions: [
+                    {
+                        id: "screenshot-copy-link",
+                        label: "Copy Link",
+                        iconShape: "link",
+                        isNativeLink: true,
+                        execute: ({ triggerNativeLink }) => triggerNativeLink()
+                    },
+                    {
+                        id: "screenshot-copy",
+                        label: "Copy",
+                        iconShape: "copy",
+                        execute: async ({ setFeedback }) => {
+                            const active = getActiveScreenshot();
+                            if (!active) return;
+                            const ok = await copyScreenshotToClipboard(active.img);
+                            if (ok) setFeedback("Copied!", "check");
+                        }
+                    }
+                ]
+            });
+        }
+
+        fullscreenChangeHandler = (): void => {
+            resetZoom(false, false);
+            const active = getActiveScreenshot();
+            if (active) {
+                const btn = active.container.querySelector<HTMLButtonElement>(`button[${FULLSCREEN_BTN_ATTR}="true"]`);
+                if (btn) updateFullscreenButtonState(btn, active.container);
+            }
+        };
 
         clickHandler = (event: MouseEvent): void => {
             if (event.button !== 0) return;
+
+            if (shareController?.handlePrimaryClick(event)) return;
 
             if (event.target instanceof Element) {
                 const zoomBadge = event.target.closest<HTMLElement>(`[${ZOOM_BADGE_ATTR}="true"]`);
@@ -562,31 +609,12 @@ export default definePlugin({
                     event.preventDefault();
                     event.stopImmediatePropagation();
                     const container = fsBtn.closest<HTMLElement>('[class*="group/screenshot"]');
-                    if (container) toggleWindowFullscreen(container);
-                    return;
-                }
-
-                const copyBtn = event.target.closest<HTMLButtonElement>('button[data-mepluh-copy-btn="true"]');
-                if (copyBtn) {
-                    event.preventDefault();
-                    event.stopImmediatePropagation();
-
-                    const active = getActiveScreenshot();
-                    if (!active) return;
-
-                    void copyScreenshotToClipboard(active.img).then(ok => {
-                        if (!ok || copyBtn.dataset.mepluhCopyBtn !== "true") return;
-                        setButtonLabel(copyBtn, "Copied!", "check");
-                        if (copyFeedbackTimer !== undefined) window.clearTimeout(copyFeedbackTimer);
-                        copyFeedbackTimer = window.setTimeout(() => {
-                            if (copyBtn.isConnected && copyBtn.dataset.mepluhCopyBtn === "true") {
-                                setButtonLabel(copyBtn, "Copy", "copy");
-                            }
-                        }, 1500);
-                    });
+                    if (container) toggleFullscreen(container);
                     return;
                 }
             }
+
+            if (!currentOptions.enableZoom) return;
 
             const found = getScreenshotTarget(event.target);
             if (!found) return;
@@ -609,14 +637,14 @@ export default definePlugin({
 
         pointerDownHandler = (event: PointerEvent): void => {
             if (event.button !== 0) return;
-            if (getScreenshotTarget(event.target)) {
+            if (shareController?.handlePointerEvent(event)) return;
+            if (currentOptions.enableZoom && getScreenshotTarget(event.target)) {
                 event.stopImmediatePropagation();
                 return;
             }
             if (
                 event.target instanceof Element &&
-                (event.target.closest('button[data-mepluh-copy-btn="true"]') ||
-                    event.target.closest(`button[${FULLSCREEN_BTN_ATTR}="true"]`) ||
+                (event.target.closest(`button[${FULLSCREEN_BTN_ATTR}="true"]`) ||
                     event.target.closest(`[${ZOOM_BADGE_ATTR}="true"]`))
             ) {
                 event.stopImmediatePropagation();
@@ -625,47 +653,49 @@ export default definePlugin({
 
         pointerUpHandler = (event: PointerEvent): void => {
             if (event.button !== 0) return;
-            if (getScreenshotTarget(event.target)) {
+            if (shareController?.handlePointerEvent(event)) return;
+            if (currentOptions.enableZoom && getScreenshotTarget(event.target)) {
                 event.stopImmediatePropagation();
                 return;
             }
             if (
                 event.target instanceof Element &&
-                (event.target.closest('button[data-mepluh-copy-btn="true"]') ||
-                    event.target.closest(`button[${FULLSCREEN_BTN_ATTR}="true"]`) ||
+                (event.target.closest(`button[${FULLSCREEN_BTN_ATTR}="true"]`) ||
                     event.target.closest(`[${ZOOM_BADGE_ATTR}="true"]`))
             ) {
                 event.stopImmediatePropagation();
             }
         };
 
-        wheelHandler = (event: WheelEvent): void => {
-            const found = getScreenshotTarget(event.target);
-            if (!found) return;
+        if (currentOptions.enableZoom) {
+            wheelHandler = (event: WheelEvent): void => {
+                const found = getScreenshotTarget(event.target);
+                if (!found) return;
 
-            event.preventDefault();
-            event.stopImmediatePropagation();
+                event.preventDefault();
+                event.stopImmediatePropagation();
 
-            const delta = event.deltaY < 0 ? WHEEL_STEP : -WHEEL_STEP;
-            zoomAtPoint(found.img, scale + delta, event.clientX, event.clientY, false);
-        };
+                const delta = event.deltaY < 0 ? WHEEL_STEP : -WHEEL_STEP;
+                zoomAtPoint(found.img, scale + delta, event.clientX, event.clientY, false);
+            };
 
-        mouseDownHandler = (event: MouseEvent): void => {
-            if (event.button !== 0) return;
-            const found = getScreenshotTarget(event.target);
-            if (!found) return;
+            mouseDownHandler = (event: MouseEvent): void => {
+                if (event.button !== 0) return;
+                const found = getScreenshotTarget(event.target);
+                if (!found) return;
 
-            event.preventDefault();
-            bumpMouseActivity(found.container);
-            if (scale <= 1) return;
+                event.preventDefault();
+                bumpMouseActivity(found.container);
+                if (scale <= 1) return;
 
-            event.stopImmediatePropagation();
-            isDragging = true;
-            hasDragged = false;
-            startX = event.clientX - translateX;
-            startY = event.clientY - translateY;
-            applyTransform(found.img, false, false);
-        };
+                event.stopImmediatePropagation();
+                isDragging = true;
+                hasDragged = false;
+                startX = event.clientX - translateX;
+                startY = event.clientY - translateY;
+                applyTransform(found.img, false, false);
+            };
+        }
 
         mouseMoveHandler = (event: MouseEvent): void => {
             const active = getActiveScreenshot();
@@ -742,18 +772,20 @@ export default definePlugin({
             }
         };
 
+        document.addEventListener("fullscreenchange", fullscreenChangeHandler, true);
         window.addEventListener("click", clickHandler, true);
         window.addEventListener("pointerdown", pointerDownHandler, true);
         window.addEventListener("pointerup", pointerUpHandler, true);
-        window.addEventListener("wheel", wheelHandler, { capture: true, passive: false });
-        window.addEventListener("mousedown", mouseDownHandler, true);
+        if (wheelHandler) window.addEventListener("wheel", wheelHandler, { capture: true, passive: false });
+        if (mouseDownHandler) window.addEventListener("mousedown", mouseDownHandler, true);
         window.addEventListener("mousemove", mouseMoveHandler, true);
         window.addEventListener("mouseup", mouseUpHandler, true);
         document.addEventListener("mouseleave", mouseLeaveHandler, true);
         window.addEventListener("blur", windowBlurHandler, true);
         window.addEventListener("keydown", keyDownHandler, true);
 
-        const scheduleScreenshotSync = (): void => {
+        const scheduleScreenshotSync = (mutations?: readonly MutationRecord[]): void => {
+            if (mutations && !mutations.some(m => m.addedNodes.length > 0 || m.removedNodes.length > 0)) return;
             if (syncRafId !== undefined) return;
             syncRafId = requestAnimationFrame(() => {
                 syncRafId = undefined;
@@ -772,11 +804,9 @@ export default definePlugin({
         }
         domObserver?.disconnect();
         domObserver = undefined;
+        shareController?.destroy();
+        shareController = undefined;
 
-        if (copyFeedbackTimer !== undefined) {
-            window.clearTimeout(copyFeedbackTimer);
-            copyFeedbackTimer = undefined;
-        }
         if (zoomBadgeTimer !== undefined) {
             window.clearTimeout(zoomBadgeTimer);
             zoomBadgeTimer = undefined;
@@ -794,14 +824,12 @@ export default definePlugin({
         });
         document.querySelectorAll(`button[${FULLSCREEN_BTN_ATTR}="true"]`).forEach(btn => btn.remove());
         document.querySelectorAll(`div[${ZOOM_BADGE_ATTR}="true"]`).forEach(badge => badge.remove());
+        document.removeEventListener("DOMContentLoaded", injectStyle);
         removeStyle();
-
-        document
-            .querySelectorAll<HTMLButtonElement>('button[data-mepluh-copy-btn="true"]')
-            .forEach(restoreStoryButton);
 
         resetZoom(false, false);
 
+        if (fullscreenChangeHandler) document.removeEventListener("fullscreenchange", fullscreenChangeHandler, true);
         if (clickHandler) window.removeEventListener("click", clickHandler, true);
         if (pointerDownHandler) window.removeEventListener("pointerdown", pointerDownHandler, true);
         if (pointerUpHandler) window.removeEventListener("pointerup", pointerUpHandler, true);
@@ -813,6 +841,7 @@ export default definePlugin({
         if (windowBlurHandler) window.removeEventListener("blur", windowBlurHandler, true);
         if (keyDownHandler) window.removeEventListener("keydown", keyDownHandler, true);
 
+        fullscreenChangeHandler = undefined;
         clickHandler = undefined;
         pointerDownHandler = undefined;
         pointerUpHandler = undefined;
