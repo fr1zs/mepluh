@@ -21,8 +21,8 @@
 - ✏️ **Custom CSS.** A built-in Monaco editor with autocomplete and live preview.
 - ⏩ **Arrow seeking.** Scrub through clips using the keyboard arrow keys.
 - 🔼 **Media navigation.** Switch between clips and screenshots using the up and down arrow keys.
-- 🔍 **Screenshot fixes.** Zoom and pan into screenshots, window or full-screen expand, and instant Copy in the share menu.
-- 🔎 **Video fixes.** Scroll-wheel zoom and pan on clips, optional window-only fullscreen, and Copy Link / Copy File in the share menu.
+- 🔍 **Screenshot fixes.** Zoom and pan into screenshots, window or full-screen expand, and more.
+- 🔎 **Video fixes.** Scroll-wheel zoom and pan on clips, window-only fullscreen, and more.
 - 🎬 **Start on clips.** Launch straight into your clips library on startup instead of the home feed.
 - 🖥️ **Desktop game detection.** Categorizes Screen Recording clips under the running game, if any.
 - 🗂️ **Clip categorizer.** Batch-categorize old Screen Recording clips into their game folders.
