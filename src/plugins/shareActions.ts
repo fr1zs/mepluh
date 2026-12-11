@@ -318,7 +318,7 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
         if (!btn.hasAttribute(PRIMARY_ACTION_ATTR)) {
             btn.dataset.mepluhOrigLabel = getButtonText(btn);
             const icon = btn.querySelector<HTMLElement>('[data-slot="standard-icon"]');
-            btn.dataset.mepluhOrigIcon = icon?.getAttribute("data-shape") ?? "globe";
+            btn.dataset.mepluhOrigIcon = icon?.getAttribute("data-shape") ?? "post";
         }
         const label = labelOverride ?? action.label;
         const signature = `${action.id}:${label}`;

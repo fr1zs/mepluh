@@ -54,14 +54,14 @@ export default definePlugin({
         {
             find: chunkMarker("renderer-SoundAlerts"),
             replacement: {
-                match: /,(\w+)=(\w+)\(\),(\w+)=(\w+)\(\),(\w+)=(\w+)\(\3\),(\w+)=(\w+)\(\),(\w+)=!\5/,
+                match: /,(\i)=(\i)\(\),(\i)=(\i)\(\),(\i)=(\i)\(\3\),(\i)=(\i)\(\),(\i)=!\5/,
                 replace: ",$1=$2(),$3=$4(),$5=$6($3),$7=$8(),$9=!1"
             }
         },
         {
             find: chunkMarker("renderer-SoundAlerts"),
             replacement: {
-                match: /(\w+)\(\),"src","assets","sound-alerts"/,
+                match: /(\i)\(\),"src","assets","sound-alerts"/,
                 replace: '$1().replace(/\\.asar(?=$|[\\\\/])/,".asar.unpacked"),"src","assets","sound-alerts"'
             }
         }

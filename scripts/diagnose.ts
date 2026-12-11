@@ -5,8 +5,10 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { listAsarFiles, readAsarFile } from "../src/installer/asar";
 import { resolveLocations } from "../src/installer/locations";
+import { STUB_MARKER } from "../src/installer/stub";
 import { plugins } from "../src/plugins";
 import { componentSources, factorySources, toastSource, type Source } from "../src/renderer/medal/components";
+import { changeGameSource } from "../src/renderer/settings/clips/medalClips";
 import { IDENTIFIER_PATTERN, IDENTIFIER_TOKEN } from "../src/shared/constants";
 import type { Patch } from "../src/shared/plugin";
 import { SourcePatcher, type PatchRealm } from "../src/shared/patcher";
@@ -17,12 +19,16 @@ const flag = (name: string): string | undefined => {
     return index >= 0 ? process.argv[index + 1] : undefined;
 };
 
-const pickArchive = (): string => {
+const pickArchive = async (): Promise<string> => {
     const explicit = flag("--asar");
     if (explicit) return explicit;
     const { entry, relocated } = resolveLocations(flag("--medal"));
-    // When Mepluh is injected, the real app lives in _app.asar and app.asar is only our stub.
-    return existsSync(relocated.archive) ? relocated.archive : entry.archive;
+    if (!existsSync(entry.archive)) return relocated.archive;
+    const isStub = await readAsarFile(entry.archive, "package.json")
+        .then(buf => (JSON.parse(buf.toString("utf8")) as Record<string, unknown>)[STUB_MARKER] === true)
+        .catch(() => false);
+    // Only read _app.asar when app.asar is currently our stub; if Medal just updated over app.asar, read the new app.asar.
+    return isStub && existsSync(relocated.archive) ? relocated.archive : entry.archive;
 };
 
 interface ExportInfo {
@@ -52,7 +58,7 @@ const snippet = (source: string, local: string): string => {
         .trim();
 };
 
-const archive = pickArchive();
+const archive = await pickArchive();
 console.log(`Reading ${archive}\n`);
 const files = await listAsarFiles(archive);
 const chunkFiles = files.filter(file => /(^|\/)chunks\/renderer-[^/]+\.js$/.test(file));
@@ -71,6 +77,7 @@ const load = async (file: string): Promise<string> => {
 const sources: [string, Source][] = [
     ...Object.entries(factorySources).map(([key, source]) => [key, source] as [string, Source]),
     ["toast", toastSource],
+    ["changeGame", changeGameSource],
     ...Object.entries(componentSources).map(([key, source]) => [key, source as Source] as [string, Source])
 ];
 

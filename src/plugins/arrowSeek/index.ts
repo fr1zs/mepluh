@@ -54,7 +54,7 @@ const isViewingScreenshot = (): boolean => {
 
 const isInMediaViewer = (): boolean => {
     if (findVideo() !== undefined || isViewingScreenshot()) return true;
-    return document.querySelector(".playerSection") !== null;
+    return document.querySelector(`[${CUSTOM_HINT_ATTR}], .playerSection`) !== null;
 };
 
 const triggerNativeMediaNavigation = (direction: "prev" | "next"): void => {

@@ -27,7 +27,7 @@ const GITHUB_COMMIT_API = "https://api.github.com/repos/fr1zs/mepluh/commits/mai
 const GITHUB_COMMIT_ATOM = "https://github.com/fr1zs/mepluh/commits/main.atom";
 const GITHUB_REPO_API = "https://api.github.com/repos/fr1zs/mepluh";
 const REPO_ZIP_URL = "https://github.com/fr1zs/mepluh/archive/refs/heads/main.zip";
-const UPDATE_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const CHANGELOG_CACHE_VERSION = 2;
 const MAX_README_INSPECTIONS = 8;
 

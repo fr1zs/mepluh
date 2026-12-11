@@ -1,14 +1,17 @@
 import { importExport } from "../../medal/chunks";
+import type { Source } from "../../medal/components";
 
 const SCREEN_RECORDING_CATEGORY_IDS = ["4533", "1b7CpvXVSuB"] as const;
 const PAGE_SIZE = 500;
+
+export const changeGameSource: Source = ["renderer-audio-streams", "m"];
 
 type MedalChangeGameFn = (localContentId: string, categoryId: string) => Promise<boolean>;
 
 let cachedChangeGame: Promise<MedalChangeGameFn | null> | undefined;
 
 const getMedalChangeGame = (): Promise<MedalChangeGameFn | null> =>
-    (cachedChangeGame ??= importExport("renderer-icymi-icon-shapes", "p")
+    (cachedChangeGame ??= importExport(changeGameSource[0], changeGameSource[1])
         .then(fn => (typeof fn === "function" ? (fn as MedalChangeGameFn) : null))
         .catch(() => null));
 
