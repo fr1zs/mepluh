@@ -65,15 +65,16 @@ const mountChangelogDialog = (changelog: PendingChangelog, clearPendingOnClose: 
 
     const overlay = document.createElement("div");
     overlay.id = MODAL_ID;
-    overlay.className = "fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 backdrop-blur-xs";
-    overlay.style.zIndex = "2147483646";
+    overlay.className = "fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6";
+    overlay.style.cssText =
+        "position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,0.7);backdrop-filter:blur(4px);";
     overlay.innerHTML = `
-        <div role="dialog" aria-modal="true" aria-label="What's New in ${MOD_NAME}" class="relative flex w-full max-w-[600px] flex-col gap-5 rounded-xl border border-stroke-0/16 bg-second-layer p-6 text-foreground-0 shadow-2xl">
+        <div role="dialog" aria-modal="true" aria-label="What's New in ${MOD_NAME}" class="relative flex w-full flex-col gap-5 rounded-xl border border-stroke-0/16 bg-second-layer p-6 text-foreground-0 shadow-2xl" style="width:100%;max-width:600px;max-height:calc(100vh - 64px);overflow:hidden;">
             <button type="button" data-mepluh-close aria-label="Close" class="absolute top-4 right-4 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-foreground-400 transition-colors hover:bg-third-layer hover:text-foreground-0">
                 ✕
             </button>
 
-            <div class="flex flex-col gap-1.5 pe-8">
+            <div class="flex flex-col gap-1.5 pe-8" style="flex-shrink:0;">
                 <div class="flex items-center gap-2">
                     <h2 class="m-0 text-xl font-bold text-foreground-0">What's New in ${MOD_NAME}</h2>
                     <span class="inline-flex items-center rounded-md bg-brand-primary-500/20 px-2 py-0.5 text-xs font-semibold text-brand-primary-400">v${escapeHtml(MEPLUH_VERSION)}</span>
@@ -81,12 +82,12 @@ const mountChangelogDialog = (changelog: PendingChangelog, clearPendingOnClose: 
                 <p class="m-0 text-sm text-foreground-300">Patch notes from your updates.</p>
             </div>
 
-            <div class="flex max-h-96 flex-col gap-3 overflow-y-auto pr-1">
+            <div class="flex flex-col gap-3 pr-1" style="max-height:min(384px, calc(100vh - 220px));min-height:0;flex:1 1 auto;overflow-y:auto;">
                 ${renderFeaturedEntry(latest)}
                 ${pastHtml}
             </div>
 
-            <div class="flex items-center justify-end pt-1">
+            <div class="flex items-center justify-end pt-1" style="flex-shrink:0;">
                 <button type="button" data-mepluh-done class="inline-flex h-9 cursor-pointer items-center justify-center rounded-lg bg-brand-primary-500 px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90">
                     Done
                 </button>
