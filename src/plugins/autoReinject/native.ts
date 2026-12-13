@@ -7,6 +7,9 @@ import { MOD_NAME } from "@shared/constants";
 import autoReinject from ".";
 
 const STUB_MARKER = `${MOD_NAME.toLowerCase()}Stub`;
+const GITHUB_COMMIT_API = "https://api.github.com/repos/fr1zs/mepluh/commits/main";
+const GITHUB_COMMIT_ATOM = "https://github.com/fr1zs/mepluh/commits/main.atom";
+const REPO_ZIP_URL = "https://github.com/fr1zs/mepluh/archive/refs/heads/main.zip";
 
 let spawned = false;
 
@@ -25,23 +28,45 @@ const resolveRepoDir = (dataDir: string): string => {
     return join(homedir(), "mepluh");
 };
 
-const buildReinjectScript = (repoDir: string, medalExe: string): string => {
+const buildReinjectScript = (repoDir: string, dataDir: string, medalExe: string): string => {
     const medalRoot = dirname(dirname(medalExe));
     const resourcesDir = join(medalRoot, "current", "resources");
     const appAsar = join(resourcesDir, "app.asar");
     const relocatedAsar = join(resourcesDir, "_app.asar");
     const squirrelUpdater = join(medalRoot, "Update.exe");
+    const versionFile = join(dataDir, ".installed-commit");
+    const availableFile = join(dataDir, ".available-commit");
 
     return [
         `$ErrorActionPreference = "Stop"`,
         `Set-Location -LiteralPath $env:TEMP`,
         `$Host.UI.RawUI.WindowTitle = "Mepluh Auto-Reinject"`,
         `$repoDir = '${escapePsSingleQuoted(repoDir)}'`,
+        `$dataDir = '${escapePsSingleQuoted(dataDir)}'`,
+        `$versionFile = '${escapePsSingleQuoted(versionFile)}'`,
+        `$availableFile = '${escapePsSingleQuoted(availableFile)}'`,
         `$appAsar = '${escapePsSingleQuoted(appAsar)}'`,
         `$relocatedAsar = '${escapePsSingleQuoted(relocatedAsar)}'`,
         `$squirrelUpdater = '${escapePsSingleQuoted(squirrelUpdater)}'`,
         `$medalExe = '${escapePsSingleQuoted(medalExe)}'`,
         `$stubMarker = '${STUB_MARKER}'`,
+        `$commitApi = '${GITHUB_COMMIT_API}'`,
+        `$commitAtom = '${GITHUB_COMMIT_ATOM}'`,
+        `$repoZipUrl = '${REPO_ZIP_URL}'`,
+        ``,
+        `function Get-LatestMepluhSha {`,
+        `    try {`,
+        `        $info = Invoke-RestMethod -Uri $commitApi -Headers @{ "User-Agent" = "Mepluh-AutoReinject" } -TimeoutSec 10`,
+        `        if ($info.sha) { return $info.sha.Trim() }`,
+        `    } catch {}`,
+        `    try {`,
+        `        $resp = Invoke-WebRequest -Uri $commitAtom -Headers @{ "User-Agent" = "Mepluh-AutoReinject" } -UseBasicParsing -TimeoutSec 10`,
+        `        if ($resp.Content -match '<id>tag:github\\.com,2008:Grit::Commit/([0-9a-f]{40})</id>') {`,
+        `            return $Matches[1].Trim()`,
+        `        }`,
+        `    } catch {}`,
+        `    return $null`,
+        `}`,
         ``,
         `function Test-IsMepluhStub([string]$Path) {`,
         `    if (-not (Test-Path -LiteralPath $Path)) { return $false }`,
@@ -136,8 +161,47 @@ const buildReinjectScript = (repoDir: string, medalExe: string): string => {
         `        throw "Mepluh folder not found at $repoDir"`,
         `    }`,
         ``,
+        `    $updatedMepluh = $false`,
+        `    $latestSha = $null`,
+        `    $isGitRepo = Test-Path -LiteralPath (Join-Path $repoDir ".git")`,
+        `    if (-not $isGitRepo) {`,
+        `        Write-Host "Checking for latest Mepluh update..." -ForegroundColor Cyan`,
+        `        $latestSha = Get-LatestMepluhSha`,
+        `        $installedSha = if (Test-Path -LiteralPath $versionFile) { (Get-Content -LiteralPath $versionFile -Raw).Trim() } else { "" }`,
+        `        if ($latestSha -and ($latestSha -ne $installedSha)) {`,
+        `            Write-Host "New Mepluh update found! Downloading latest version..." -ForegroundColor Cyan`,
+        `            try {`,
+        `                $zip = Join-Path $env:TEMP "mepluh-reinject.zip"`,
+        `                $extractTemp = Join-Path $env:TEMP "mepluh-reinject-extract"`,
+        `                Invoke-WebRequest -Uri $repoZipUrl -OutFile $zip -TimeoutSec 30`,
+        `                Remove-Item -LiteralPath $extractTemp -Recurse -Force -ErrorAction SilentlyContinue`,
+        `                Expand-Archive -Path $zip -DestinationPath $extractTemp -Force`,
+        `                New-Item -ItemType Directory -Path $repoDir -Force | Out-Null`,
+        `                foreach ($stale in @("src", "scripts", "assets", "dist")) {`,
+        `                    $stalePath = Join-Path $repoDir $stale`,
+        `                    if (Test-Path -LiteralPath $stalePath) {`,
+        `                        Remove-Item -LiteralPath $stalePath -Recurse -Force`,
+        `                    }`,
+        `                }`,
+        `                Copy-Item -Path (Join-Path $extractTemp "mepluh-main\\*") -Destination $repoDir -Recurse -Force`,
+        `                Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue`,
+        `                Remove-Item -LiteralPath $extractTemp -Recurse -Force -ErrorAction SilentlyContinue`,
+        `                $updatedMepluh = $true`,
+        `            } catch {`,
+        `                Write-Host "Could not download Mepluh update ($($_.Exception.Message)); falling back to local build." -ForegroundColor Yellow`,
+        `            }`,
+        `        } elseif ($latestSha) {`,
+        `            Write-Host "Mepluh is already up to date." -ForegroundColor DarkGray`,
+        `        }`,
+        `    }`,
+        ``,
         `    Set-Location -LiteralPath $repoDir`,
-        `    if (Test-Path -LiteralPath (Join-Path $repoDir "dist\\main.js")) {`,
+        `    if ($updatedMepluh) {`,
+        `        Write-Host "Installing dependencies and injecting latest Mepluh..." -ForegroundColor Cyan`,
+        `        & bun install --no-progress`,
+        `        if ($LASTEXITCODE -ne 0) { throw "bun install exited with code $LASTEXITCODE" }`,
+        `        & bun run inject`,
+        `    } elseif (Test-Path -LiteralPath (Join-Path $repoDir "dist\\main.js")) {`,
         `        Write-Host "Re-injecting Mepluh from $repoDir..." -ForegroundColor Cyan`,
         `        & bun src/installer/cli.ts install`,
         `    } else {`,
@@ -146,6 +210,11 @@ const buildReinjectScript = (repoDir: string, medalExe: string): string => {
         `    }`,
         `    if ($LASTEXITCODE -ne 0) {`,
         `        throw "Mepluh inject exited with code $LASTEXITCODE"`,
+        `    }`,
+        `    if ($updatedMepluh -and $latestSha) {`,
+        `        New-Item -ItemType Directory -Path $dataDir -Force | Out-Null`,
+        `        Set-Content -LiteralPath $versionFile -Value $latestSha -NoNewline`,
+        `        Remove-Item -LiteralPath $availableFile -Force -ErrorAction SilentlyContinue`,
         `    }`,
         ``,
         `    Write-Host "Mepluh re-injected! Reopening Medal..." -ForegroundColor Green`,
@@ -177,7 +246,7 @@ export default defineNative(autoReinject, {
             try {
                 const repoDir = resolveRepoDir(paths.data);
                 const scriptPath = join(tmpdir(), "mepluh-auto-reinject.ps1");
-                writeFileSync(scriptPath, buildReinjectScript(repoDir, process.execPath), "utf8");
+                writeFileSync(scriptPath, buildReinjectScript(repoDir, paths.data, process.execPath), "utf8");
 
                 const child = spawn(
                     "cmd.exe",
