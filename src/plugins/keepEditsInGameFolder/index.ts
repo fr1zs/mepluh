@@ -9,8 +9,8 @@ export default definePlugin({
         {
             find: "trimming video for",
             replacement: {
-                match: /(\i=\i\.default\.basename\((\i),\i\)\.replace\(\/-trim-\.\+\$\/i,""\),\i=(\i)\.default\.join\()await \i\("Edits"\)/,
-                replace: "$1($2?$3.default.dirname($2):await Fc(\"Edits\"))"
+                match: /(\i=\i\.default\.basename\((\i),\i\)\.replace\(\/-trim-\.\+\$\/i,""\),\i=(\i)\.default\.join\()await (\i)\("Edits"\)/,
+                replace: '$1($2?$3.default.dirname($2):await $4("Edits"))'
             }
         }
     ]

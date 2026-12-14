@@ -155,6 +155,23 @@ export default definePlugin({
             }
         }
     ],
+    mainPatches: [
+        {
+            find: ") AS games,",
+            replacement: {
+                match: /\(SELECT COUNT\(DISTINCT category_id\) FROM contents WHERE category_id <> '' AND \$\{(\i)\(\)\} = 1\) AS games/,
+                replace:
+                    "(SELECT COUNT(DISTINCT category_id) FROM contents WHERE category_id <> '' AND (${$1()} = 1 OR (${$1()} IS NULL AND category_id NOT IN ('4533','1b7CpvXVSuB')))) AS games"
+            }
+        },
+        {
+            find: "getCachedCategory db lookup failed",
+            replacement: {
+                match: "AND json_extract(metadata, '$.remoteContent.category') IS NOT NULL",
+                replace: "AND json_extract(metadata, '$.remoteContent.category.categoryName') IS NOT NULL"
+            }
+        }
+    ],
     start() {
         let updateAvailable = false;
         try {

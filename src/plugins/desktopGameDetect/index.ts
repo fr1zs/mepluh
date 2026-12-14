@@ -484,12 +484,19 @@ export default definePlugin({
     ],
     mainPatches: [
         {
+            find: 'emit("gameStateChange",',
+            replacement: {
+                match: /emit\("gameStateChange",(\i)\)/,
+                replace: 'emit("gameStateChange",globalThis.__mepluhGameState=$1)'
+            }
+        },
+        {
             find: "exportStatsDuration:",
             replacement: [
                 {
                     match: /async function (\i)\((\i)\)\{const\{createdAt:(\i)=Date\.now\(\),gameCategoryId:/,
                     replace:
-                        'async function $1($2){if($2&&(!$2.gameCategoryId||String($2.gameCategoryId)==="4533"||String($2.gameCategoryId)==="1b7CpvXVSuB")){const _g=($2.gameState?.contexts??(typeof Qi==="function"?Qi()?.contexts:null)??[]).find(c=>c?.type==="CATEGORY"&&c.externalId&&String(c.externalId)!=="4533"&&String(c.externalId)!=="1b7CpvXVSuB");if(_g?.externalId)$2={...$2,gameCategoryId:_g.externalId,captionName:_g.name??$2.captionName}}const{createdAt:$3=Date.now(),gameCategoryId:'
+                        'async function $1($2){if($2&&(!$2.gameCategoryId||String($2.gameCategoryId)==="4533"||String($2.gameCategoryId)==="1b7CpvXVSuB")){const _g=($2.gameState?.contexts??globalThis.__mepluhGameState?.contexts??[]).find(c=>c?.type==="CATEGORY"&&c.externalId&&String(c.externalId)!=="4533"&&String(c.externalId)!=="1b7CpvXVSuB");if(_g?.externalId)$2={...$2,gameCategoryId:_g.externalId,captionName:_g.name??$2.captionName}}const{createdAt:$3=Date.now(),gameCategoryId:'
                 },
                 {
                     match: /(let (\i)=\i,(\i)=\i;)(if\(\2&&(\i)!=="session"\|\|\3\)\{const \i=await \i\(\i\.FileRename\);if\(\i\)try\{const \i=await \i\("User",null\),\i=\i\(\i,\{game:\(await (\i)\((\i)\)\)\?\.categoryName\?\?(\i),createdAt:\i,username:\i\?\.userName\}\),\i=await (\i)\((\i)\.default\.join\(\i\.default\.dirname\((\i)\),\i\+\i\.default\.extname\(\i\)\)\);await (\i)\.default\.rename\(\i,)/,

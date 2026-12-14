@@ -239,10 +239,14 @@ export const repairGameCounts = async (): Promise<number> => {
                     ? (existingRemote.category as Record<string, unknown>)
                     : {};
 
+            const hasRemoteObj = Boolean(metadata.remoteContent && typeof metadata.remoteContent === "object");
             const needsRemoteSync =
                 Boolean(item.remote_content_id) &&
                 String(existingRemote.categoryId ?? "") !== categoryId;
-            const needsLocalFlag = existingCategory.isGame !== true && existingCategory.isGame !== 1;
+            const needsLocalFlag =
+                hasRemoteObj &&
+                existingCategory.isGame !== true &&
+                existingCategory.isGame !== 1;
 
             if (!needsRemoteSync && !needsLocalFlag) continue;
 
