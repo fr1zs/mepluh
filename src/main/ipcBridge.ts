@@ -29,6 +29,7 @@ const GITHUB_COMMIT_ATOM = "https://github.com/fr1zs/mepluh/commits/main.atom";
 const GITHUB_REPO_API = "https://api.github.com/repos/fr1zs/mepluh";
 const REPO_ZIP_URL = "https://github.com/fr1zs/mepluh/archive/refs/heads/main.zip";
 const UPDATE_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000;
+const TAB_UPDATE_CHECK_COOLDOWN_MS = 5 * 60 * 1000;
 const CHANGELOG_CACHE_VERSION = 2;
 const MAX_README_INSPECTIONS = 8;
 
@@ -294,7 +295,9 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes, over
         return false;
     };
 
-    const checkForUpdates = async (): Promise<{ status: "up-to-date" | "available"; latestSha: string }> => {
+    let pendingUpdateCheck: Promise<{ status: "up-to-date" | "available"; latestSha: string }> | null = null;
+
+    const runCheckForUpdates = async (): Promise<{ status: "up-to-date" | "available"; latestSha: string }> => {
         const latestSha = await fetchLatestMainSha();
 
         mkdirSync(paths.data, { recursive: true });
@@ -332,11 +335,20 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes, over
         return { status: "available", latestSha };
     };
 
-    const runScheduledUpdateCheck = async (): Promise<void> => {
+    const checkForUpdates = (): Promise<{ status: "up-to-date" | "available"; latestSha: string }> => {
+        if (!pendingUpdateCheck) {
+            pendingUpdateCheck = runCheckForUpdates().finally(() => {
+                pendingUpdateCheck = null;
+            });
+        }
+        return pendingUpdateCheck;
+    };
+
+    const runScheduledUpdateCheck = async (cooldownMs = UPDATE_CHECK_INTERVAL_MS): Promise<void> => {
         try {
             if (existsSync(lastCheckFile)) {
                 const lastCheck = Number(readFileSync(lastCheckFile, "utf8").trim());
-                if (Number.isFinite(lastCheck) && Date.now() - lastCheck < UPDATE_CHECK_INTERVAL_MS) {
+                if (Number.isFinite(lastCheck) && Date.now() - lastCheck < cooldownMs) {
                     return;
                 }
             }
@@ -398,6 +410,10 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes, over
     ipcMain.handle(IpcChannel.Relaunch, () => {
         app.relaunch();
         app.exit(0);
+    });
+
+    ipcMain.handle(IpcChannel.UpdateCheck, async (): Promise<void> => {
+        await runScheduledUpdateCheck(TAB_UPDATE_CHECK_COOLDOWN_MS);
     });
 
     ipcMain.handle(IpcChannel.UpdateMepluh, async (_event, install = false): Promise<UpdateResult> => {

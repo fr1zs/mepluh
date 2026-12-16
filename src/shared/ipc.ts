@@ -9,6 +9,7 @@ export const IpcChannel = {
     SettingsSet: "mepluh:settings:set",
     Relaunch: "mepluh:relaunch",
     UpdateMepluh: "mepluh:update-mepluh",
+    UpdateCheck: "mepluh:update-check",
     UpdateAvailableGet: "mepluh:update-available:get",
     UpdateAvailableChanged: "mepluh:update-available:changed",
     GetPendingChangelog: "mepluh:changelog:get",
@@ -102,6 +103,7 @@ export interface MepluhNative {
     };
     relaunch(): Promise<void>;
     updateMepluh(install?: boolean): Promise<UpdateResult>;
+    checkForUpdates(): Promise<void>;
     isUpdateAvailable(): boolean;
     onUpdateAvailableChanged(listener: (available: boolean) => void): () => void;
     getPendingChangelog(): Promise<PendingChangelog | null>;

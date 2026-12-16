@@ -41,6 +41,7 @@ const native: MepluhNative = {
     },
     relaunch: () => ipcRenderer.invoke(IpcChannel.Relaunch) as Promise<void>,
     updateMepluh: (install = false) => ipcRenderer.invoke(IpcChannel.UpdateMepluh, install) as Promise<UpdateResult>,
+    checkForUpdates: () => ipcRenderer.invoke(IpcChannel.UpdateCheck) as Promise<void>,
     isUpdateAvailable: () => Boolean(ipcRenderer.sendSync(IpcChannel.UpdateAvailableGet)),
     onUpdateAvailableChanged: listener => {
         const forward = (_event: IpcRendererEvent, available: unknown): void => listener(Boolean(available));

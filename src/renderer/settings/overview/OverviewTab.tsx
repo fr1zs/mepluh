@@ -87,6 +87,7 @@ export const createOverviewTab = ({ plugins: manager }: SettingsContext) => () =
                 return available ? "available" : prev === "available" ? "idle" : prev;
             });
         });
+        void MepluhNative.checkForUpdates().catch(() => {});
         return () => {
             unsubscribe();
             clearResetTimer();
