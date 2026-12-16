@@ -1,6 +1,7 @@
 export class SpecularLight {
     private frame = 0;
     private pointer: { readonly x: number; readonly y: number } | undefined;
+    private lastApplied: { readonly x: number; readonly y: number } | undefined;
 
     public constructor(private readonly surfaces: () => Iterable<HTMLElement>) {}
 
@@ -11,6 +12,9 @@ export class SpecularLight {
     public stop(): void {
         window.removeEventListener("pointermove", this.onPointerMove);
         cancelAnimationFrame(this.frame);
+        this.frame = 0;
+        document.documentElement.style.removeProperty("--lg-win-x");
+        document.documentElement.style.removeProperty("--lg-win-y");
     }
 
     public illuminate(element: HTMLElement): void {
@@ -22,11 +26,43 @@ export class SpecularLight {
     }
 
     private readonly onPointerMove = (event: PointerEvent): void => {
-        this.pointer = { x: event.clientX, y: event.clientY };
+        const x = event.clientX;
+        const y = event.clientY;
+        if (this.lastApplied && Math.abs(x - this.lastApplied.x) < 2 && Math.abs(y - this.lastApplied.y) < 2) {
+            return;
+        }
+        this.pointer = { x, y };
         if (this.frame) return;
         this.frame = requestAnimationFrame(() => {
             this.frame = 0;
-            for (const surface of this.surfaces()) this.illuminate(surface);
+            const ptr = this.pointer;
+            if (!ptr) return;
+            this.lastApplied = ptr;
+
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            if (vw > 0 && vh > 0) {
+                document.documentElement.style.setProperty("--lg-win-x", `${(ptr.x / vw) * 100}%`);
+                document.documentElement.style.setProperty("--lg-win-y", `${(ptr.y / vh) * 100}%`);
+            }
+
+            // Read all visible bounding rects in one pass before writing styles to avoid layout thrashing
+            const updates: Array<{ readonly el: HTMLElement; readonly lx: string; readonly ly: string }> = [];
+            for (const el of this.surfaces()) {
+                const b = el.getBoundingClientRect();
+                if (b.width === 0 || b.height === 0 || b.bottom < 0 || b.top > vh || b.right < 0 || b.left > vw) {
+                    continue;
+                }
+                updates.push({
+                    el,
+                    lx: `${(((ptr.x - b.left) / b.width) * 100).toFixed(1)}%`,
+                    ly: `${(((ptr.y - b.top) / b.height) * 100).toFixed(1)}%`
+                });
+            }
+            for (const { el, lx, ly } of updates) {
+                el.style.setProperty("--lg-light-x", lx);
+                el.style.setProperty("--lg-light-y", ly);
+            }
         });
     };
 }

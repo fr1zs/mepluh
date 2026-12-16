@@ -5,6 +5,5 @@ import devTools from "./devTools/native";
 import noAds from "./noAds/native";
 import noTelemetry from "./noTelemetry/native";
 import richPresence from "./richPresence/native";
-import windowEffects from "./windowEffects/native";
 
-export const natives: readonly NativeBinding[] = [noAds, noTelemetry, autoReinject, customCss, windowEffects, richPresence, devTools];
+export const natives: readonly NativeBinding[] = [noAds, noTelemetry, autoReinject, customCss, richPresence, devTools];

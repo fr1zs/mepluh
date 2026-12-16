@@ -23,6 +23,7 @@ export const IpcChannel = {
     ThemesSet: "mepluh:themes:set",
     ThemesChanged: "mepluh:themes:changed",
     ThemesOverlayCss: "mepluh:themes:overlay-css",
+    WindowSetMaterial: "mepluh:window:set-material",
     ClipsSearchGames: "mepluh:clips:search-games",
     ClipsMoveFile: "mepluh:clips:move-file",
     ClipsCopyFile: "mepluh:clips:copy-file",
@@ -91,6 +92,8 @@ export interface ClipsNative {
 
 export type PluginEventListener = (event: string, payload: unknown) => void;
 
+export type WindowBackdropMaterial = "none" | "acrylic" | "mica" | "tabbed";
+
 export interface MepluhNative {
     readonly nativePlugins: readonly string[];
     readonly settings: {
@@ -109,6 +112,7 @@ export interface MepluhNative {
     loadMonaco(): Promise<MonacoStyles>;
     readonly themes: ThemesNative;
     readonly clips: ClipsNative;
+    setWindowMaterial(material: WindowBackdropMaterial): Promise<void>;
     invoke(plugin: string, handler: string, args: readonly unknown[]): Promise<unknown>;
     subscribe(plugin: string, listener: PluginEventListener): () => void;
 }

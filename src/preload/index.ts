@@ -9,7 +9,8 @@ import {
     type MonacoStyles,
     type PendingChangelog,
     type PluginEventListener,
-    type UpdateResult
+    type UpdateResult,
+    type WindowBackdropMaterial
 } from "@shared/ipc";
 import type { PatchReport } from "@shared/patchReport";
 import type { SettingsSnapshot } from "@shared/settings";
@@ -70,6 +71,7 @@ const native: MepluhNative = {
         moveClipFile: (input: ClipMoveInput) => ipcRenderer.invoke(IpcChannel.ClipsMoveFile, input) as Promise<ClipMoveResult>,
         copyFile: (filePath: string) => ipcRenderer.invoke(IpcChannel.ClipsCopyFile, filePath) as Promise<boolean>
     },
+    setWindowMaterial: (material: WindowBackdropMaterial) => ipcRenderer.invoke(IpcChannel.WindowSetMaterial, material) as Promise<void>,
     invoke: (plugin, handler, args) => ipcRenderer.invoke(IpcChannel.PluginInvoke, plugin, handler, args),
     subscribe
 };

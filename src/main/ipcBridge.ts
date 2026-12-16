@@ -11,7 +11,8 @@ import {
     type ModLocation,
     type MonacoAssets,
     type PendingChangelog,
-    type UpdateResult
+    type UpdateResult,
+    type WindowBackdropMaterial
 } from "@shared/ipc";
 import type { PatchReport } from "@shared/patchReport";
 import type { PluginSettings } from "@shared/settings";
@@ -521,6 +522,17 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes, over
     ipcMain.handle(IpcChannel.ThemesFetch, (_event, link: string) => themes.fetchOnline(link));
     ipcMain.handle(IpcChannel.ThemesSet, (_event, settings: ThemeSettings) => store.updateThemes(settings));
     ipcMain.handle(IpcChannel.ThemesOverlayCss, (_event, css: string) => overlayThemes.updateCss(typeof css === "string" ? css : ""));
+    ipcMain.handle(IpcChannel.WindowSetMaterial, (event, material: WindowBackdropMaterial) => {
+        const win = BrowserWindow.fromWebContents(event.sender);
+        if (!win || win.isDestroyed()) return;
+        const allowed = new Set<WindowBackdropMaterial>(["none", "acrylic", "mica", "tabbed"]);
+        const next: WindowBackdropMaterial = allowed.has(material) ? material : "none";
+        win.setBackgroundMaterial("none");
+        if (next !== "none") {
+            win.setBackgroundColor("#00000000");
+            win.setBackgroundMaterial(next);
+        }
+    });
 
     ipcMain.handle(IpcChannel.ClipsSearchGames, (_event, query: string, authHeader?: string) => searchGameCategories(query, authHeader));
     ipcMain.handle(IpcChannel.ClipsMoveFile, (_event, input: ClipMoveInput) =>
