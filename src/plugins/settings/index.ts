@@ -183,8 +183,9 @@ export default definePlugin({
             syncUpdateBadges(updateAvailable);
         });
 
-        const scheduleBadgeSync = (): void => {
+        const scheduleBadgeSync = (mutations?: readonly MutationRecord[]): void => {
             if (!updateAvailable || badgeRafId !== undefined) return;
+            if (mutations && !mutations.some(m => m.addedNodes.length > 0 || m.removedNodes.length > 0)) return;
             badgeRafId = requestAnimationFrame(() => {
                 badgeRafId = undefined;
                 if (updateAvailable) syncUpdateBadges(true);

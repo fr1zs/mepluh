@@ -321,6 +321,8 @@ const runUiSync = (): void => {
                 }
                 dot.className = "pointer-events-none absolute top-1 right-1 size-2 rounded-full";
                 dot.style.display = "block";
+                dot.style.width = "8px";
+                dot.style.height = "8px";
                 dot.style.backgroundColor = ORANGE_STYLE.color;
                 dot.style.border = "none";
             } else if (dot) {
@@ -341,7 +343,8 @@ const runUiSync = (): void => {
                 if (!badge) {
                     badge = document.createElement("span");
                     badge.id = CONFIGURE_ID;
-                    badge.className = "ml-auto inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold leading-none";
+                    badge.className = "ml-auto inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 font-semibold leading-none";
+                    badge.style.fontSize = "11px";
                     el.appendChild(badge);
                 }
                 badge.style.display = hideSidebarBanner ? "none" : "inline-flex";

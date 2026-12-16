@@ -7,12 +7,15 @@ const OVERRIDE_ACTIVE_ATTR = "data-mepluh-override-active";
 const PRIMARY_ACTION_ATTR = "data-mepluh-primary-action";
 
 const KNOWN_SHARE_LABELS = [
+    "post",
     "post to profile",
     "create link",
     "copy link",
     "add to story",
+    "added to story",
     "send to phone",
     "share to tiktok",
+    "send to discord",
     "share to discord",
     "open file location",
     "copy",
@@ -113,8 +116,13 @@ const injectShareStyles = (): void => {
             transition: opacity 0.12s ease, background-color 0.12s ease;
             z-index: 5;
         }
+        [${ENHANCED_LINK_ATTR}] ~ button:has([data-shape="kebab"]),
+        [${ENHANCED_LINK_ATTR}] ~ *:has([data-shape="kebab"]) {
+            display: none !important;
+        }
         [${MENU_ITEM_ATTR}]:hover > .mepluh-share-dots,
         [${ENHANCED_LINK_ATTR}]:hover > .mepluh-share-dots,
+        div.group:has(> [${ENHANCED_LINK_ATTR}]):hover [${ENHANCED_LINK_ATTR}] > .mepluh-share-dots,
         .mepluh-share-dots[data-open="true"] {
             opacity: 1;
             pointer-events: auto;
@@ -195,6 +203,12 @@ const getButtonText = (btn: Element): string => (btn.textContent ?? "").trim();
 
 let cachedShareGroup: { primary: HTMLButtonElement; chevron: HTMLButtonElement } | null = null;
 
+const isKnownShareButtonText = (text: string): boolean => {
+    const normalized = text.trim().toLowerCase();
+    if (!normalized) return false;
+    return KNOWN_SHARE_LABELS.some(label => normalized === label || (label.length > 4 && normalized.includes(label)));
+};
+
 const findShareButtonGroup = (): { primary: HTMLButtonElement; chevron: HTMLButtonElement } | null => {
     if (cachedShareGroup && cachedShareGroup.primary.isConnected && cachedShareGroup.chevron.isConnected) {
         return cachedShareGroup;
@@ -207,9 +221,8 @@ const findShareButtonGroup = (): { primary: HTMLButtonElement; chevron: HTMLButt
         if (buttons.length < 2) continue;
         const primary = buttons[0]!;
         const chevron = buttons[1]!;
-        const text = getButtonText(primary).toLowerCase();
-        const isSharePrimary =
-            primary.hasAttribute(PRIMARY_ACTION_ATTR) || KNOWN_SHARE_LABELS.some(label => text.includes(label));
+        const text = getButtonText(primary);
+        const isSharePrimary = primary.hasAttribute(PRIMARY_ACTION_ATTR) || isKnownShareButtonText(text);
         const chevronText = getButtonText(chevron);
         if (isSharePrimary && chevronText.length === 0) {
             cachedShareGroup = { primary, chevron };
@@ -287,7 +300,9 @@ const matchNativeMenuItemMetrics = (item: HTMLElement, icon: HTMLSpanElement, te
 export const createShareDropdownController = (config: ShareDropdownControllerOptions): ShareDropdownController => {
     let feedbackTimer: number | undefined;
     let activeDefaultId: string | "native" = resolveInitialDefault(config.storageKey, config.initialDefaultId);
-    let nativeSetDefaultListener: ((event: PointerEvent) => void) | undefined;
+    let capturePointerDown: ((event: PointerEvent) => void) | undefined;
+    let captureSwallow: ((event: Event) => void) | undefined;
+    const ownActionIds = new Set(config.actions.map(action => action.id));
 
     const getActionById = (id: string | "native"): CustomShareAction | undefined =>
         id === "native" ? undefined : config.actions.find(action => action.id === id);
@@ -308,8 +323,18 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
         const origIcon = btn.dataset.mepluhOrigIcon;
         delete btn.dataset.mepluhOrigLabel;
         delete btn.dataset.mepluhOrigIcon;
-        if (origLabel && origIcon) {
-            setButtonDisplay(btn, origLabel, origIcon);
+        const icon = btn.querySelector<HTMLElement>('[data-slot="standard-icon"]');
+        if (icon) {
+            icon.style.removeProperty("mask-image");
+            if (origIcon) icon.setAttribute("data-shape", origIcon);
+        }
+        if (origLabel) {
+            for (const node of Array.from(btn.childNodes)) {
+                if (node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? "").trim().length > 0) {
+                    node.nodeValue = origLabel;
+                    break;
+                }
+            }
         }
     };
 
@@ -329,6 +354,12 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
         }
     };
 
+    const closeShareMenu = (): void => {
+        if (!findShareMenu()) return;
+        const group = findShareButtonGroup();
+        if (group) group.chevron.click();
+    };
+
     const triggerNativeLink = (): void => {
         const existingMenu = findShareMenu();
         if (existingMenu) {
@@ -341,6 +372,7 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
 
         const group = findShareButtonGroup();
         if (!group) return;
+        group.chevron.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
         group.chevron.click();
 
         let attempts = 0;
@@ -381,6 +413,28 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
         e.stopImmediatePropagation();
     };
 
+    const openPopoverForDots = (dots: HTMLButtonElement): void => {
+        const currentActionId = dots.dataset.actionId;
+        if (!currentActionId || !ownActionIds.has(currentActionId)) return;
+
+        const alreadyOpen = dots.getAttribute("data-open") === "true";
+        closeAllPopovers();
+        if (alreadyOpen) return;
+
+        dots.setAttribute("data-open", "true");
+        const rect = dots.getBoundingClientRect();
+        const popover = document.createElement("button");
+        popover.type = "button";
+        popover.className = "mepluh-share-popover";
+        popover.setAttribute(SET_DEFAULT_BTN_ATTR, currentActionId);
+        popover.textContent = "Set as default";
+        popover.style.top = `${Math.round(rect.top + rect.height / 2)}px`;
+        popover.style.left = `${Math.round(rect.left - 8)}px`;
+        popover.style.transform = "translate(-100%, -50%)";
+
+        (document.body ?? document.documentElement).appendChild(popover);
+    };
+
     const attachSetDefaultDots = (host: HTMLElement, actionId: string): void => {
         const existing = host.querySelector<HTMLButtonElement>(":scope > .mepluh-share-dots");
         if (existing) {
@@ -395,47 +449,6 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
         dots.title = "More options";
         dots.setAttribute("aria-label", "More options");
         dots.innerHTML = DOTS_SVG;
-
-        const openPopover = (e: Event): void => {
-            stopBubble(e);
-            const currentActionId = dots.dataset.actionId ?? actionId;
-            const alreadyOpen = dots.getAttribute("data-open") === "true";
-            closeAllPopovers();
-            if (alreadyOpen) return;
-
-            dots.setAttribute("data-open", "true");
-            const rect = dots.getBoundingClientRect();
-            const popover = document.createElement("button");
-            popover.type = "button";
-            popover.className = "mepluh-share-popover";
-            popover.setAttribute(SET_DEFAULT_BTN_ATTR, currentActionId);
-            popover.textContent = "Set as default";
-            popover.style.top = `${Math.round(rect.top + rect.height / 2)}px`;
-            popover.style.left = `${Math.round(rect.left - 8)}px`;
-            popover.style.transform = "translate(-100%, -50%)";
-
-            const selectDefault = (pe: Event): void => {
-                stopBubble(pe);
-                activeDefaultId = currentActionId;
-                writeSavedDefault(config.storageKey, currentActionId);
-                closeAllPopovers();
-                sync();
-            };
-
-            popover.addEventListener("pointerdown", selectDefault, true);
-            popover.addEventListener("mousedown", stopBubble, true);
-            popover.addEventListener("pointerup", stopBubble, true);
-            popover.addEventListener("mouseup", stopBubble, true);
-            popover.addEventListener("click", stopBubble, true);
-
-            (document.body ?? document.documentElement).appendChild(popover);
-        };
-
-        dots.addEventListener("pointerdown", openPopover, true);
-        dots.addEventListener("mousedown", stopBubble, true);
-        dots.addEventListener("pointerup", stopBubble, true);
-        dots.addEventListener("mouseup", stopBubble, true);
-        dots.addEventListener("click", stopBubble, true);
 
         host.appendChild(dots);
     };
@@ -483,10 +496,13 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
             attachSetDefaultDots(nativeLinkItem, linkAction.id);
         }
 
-        // Inject custom menu items (non-nativeLink actions) right after Create Link (or at top)
+        // Inject custom menu items (non-nativeLink actions) right after Create Link / Copy Link row
         const customActions = config.actions.filter(action => !action.isNativeLink);
         const nativeTemplate = nativeLinkItem ?? menu.querySelector<HTMLElement>(`[role="menuitem"]:not([${MENU_ITEM_ATTR}])`);
         let anchor: Element | null = nativeTemplate;
+        if (anchor && anchor.parentElement && anchor.parentElement !== menu && anchor.parentElement.parentElement === menu) {
+            anchor = anchor.parentElement;
+        }
 
         for (const action of customActions) {
             let item = menu.querySelector<HTMLElement>(`[${MENU_ITEM_ATTR}="${action.id}"]`);
@@ -514,8 +530,8 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
                         triggerNativeLink,
                         setFeedback: makeFeedbackSetter(group?.primary ?? null, action)
                     });
-                    // Close dropdown cleanly
-                    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+                    // Close dropdown cleanly without dispatching Escape (which could close the clip viewer)
+                    closeShareMenu();
                 });
 
                 if (anchor?.parentElement === menu) {
@@ -573,18 +589,48 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
         }
     };
 
-    nativeSetDefaultListener = (event: PointerEvent): void => {
+    const isOwnOverlayControl = (target: Element | null): boolean => {
+        if (!target) return false;
+        const dots = target.closest<HTMLButtonElement>(".mepluh-share-dots");
+        if (dots?.dataset.actionId && ownActionIds.has(dots.dataset.actionId)) return true;
+        const popover = target.closest<HTMLButtonElement>(`[${SET_DEFAULT_BTN_ATTR}]`);
+        const popId = popover?.getAttribute(SET_DEFAULT_BTN_ATTR);
+        return Boolean(popId && ownActionIds.has(popId));
+    };
+
+    capturePointerDown = (event: PointerEvent): void => {
         if (!config.isActiveMedia()) return;
-        const target = event.target as Element | null;
+        const target = event.target instanceof Element ? event.target : null;
         if (!target) return;
 
-        // Close our custom popover if clicking elsewhere
-        if (!target.closest(".mepluh-share-dots") && !target.closest(".mepluh-share-popover")) {
-            closeAllPopovers();
+        // 1. Handle clicks on our own "Set as default" popover BEFORE document/BaseUI outside-press sees it
+        const popover = target.closest<HTMLButtonElement>(`[${SET_DEFAULT_BTN_ATTR}]`);
+        if (popover) {
+            const actionId = popover.getAttribute(SET_DEFAULT_BTN_ATTR);
+            if (actionId && ownActionIds.has(actionId)) {
+                stopBubble(event);
+                activeDefaultId = actionId;
+                writeSavedDefault(config.storageKey, actionId);
+                closeAllPopovers();
+                sync();
+            }
+            return;
         }
 
-        // Detect Medal's native "Set as default" button press
-        if (target.closest(`[${SET_DEFAULT_BTN_ATTR}]`)) return;
+        // 2. Handle clicks on our own kebab (⋮) button BEFORE menuitem / BaseUI sees it
+        const dots = target.closest<HTMLButtonElement>(".mepluh-share-dots");
+        if (dots) {
+            if (dots.dataset.actionId && ownActionIds.has(dots.dataset.actionId)) {
+                stopBubble(event);
+                openPopoverForDots(dots);
+            }
+            return;
+        }
+
+        // 3. Clicking elsewhere closes our custom popover
+        closeAllPopovers();
+
+        // 4. Detect Medal's native "Set as default" button press
         const clickable = target.closest("button, [role='menuitem'], div");
         if (clickable && (clickable.textContent ?? "").trim().toLowerCase() === "set as default") {
             activeDefaultId = "native";
@@ -598,7 +644,20 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
             }
         }
     };
-    window.addEventListener("pointerdown", nativeSetDefaultListener, true);
+
+    captureSwallow = (event: Event): void => {
+        if (!config.isActiveMedia()) return;
+        const target = event.target instanceof Element ? event.target : null;
+        if (isOwnOverlayControl(target)) {
+            stopBubble(event);
+        }
+    };
+
+    window.addEventListener("pointerdown", capturePointerDown, true);
+    window.addEventListener("mousedown", captureSwallow, true);
+    window.addEventListener("pointerup", captureSwallow, true);
+    window.addEventListener("mouseup", captureSwallow, true);
+    window.addEventListener("click", captureSwallow, true);
 
     const handlePrimaryClick = (event: MouseEvent): boolean => {
         if (!config.isActiveMedia()) return false;
@@ -636,9 +695,16 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
             window.clearTimeout(feedbackTimer);
             feedbackTimer = undefined;
         }
-        if (nativeSetDefaultListener) {
-            window.removeEventListener("pointerdown", nativeSetDefaultListener, true);
-            nativeSetDefaultListener = undefined;
+        if (capturePointerDown) {
+            window.removeEventListener("pointerdown", capturePointerDown, true);
+            capturePointerDown = undefined;
+        }
+        if (captureSwallow) {
+            window.removeEventListener("mousedown", captureSwallow, true);
+            window.removeEventListener("pointerup", captureSwallow, true);
+            window.removeEventListener("mouseup", captureSwallow, true);
+            window.removeEventListener("click", captureSwallow, true);
+            captureSwallow = undefined;
         }
         closeAllPopovers();
         for (const action of config.actions) {
@@ -648,7 +714,7 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
                 el.removeAttribute(ACTIVE_DEFAULT_ATTR);
                 el.querySelectorAll(":scope > .mepluh-share-dots").forEach(dot => dot.remove());
             });
-            document.querySelectorAll<HTMLButtonElement>(`button[${PRIMARY_ACTION_ATTR}="${action.id}"]`).forEach(restorePrimaryButton);
+            document.querySelectorAll<HTMLButtonElement>(`button[${PRIMARY_ACTION_ATTR}="${action.id}"]`).forEach(btn => restorePrimaryButton(btn));
         }
     };
 

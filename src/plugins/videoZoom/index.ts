@@ -330,33 +330,47 @@ const clearPendingAutoFs = (): void => {
     }
 };
 
-const closeExpandedClipView = (): void => {
-    const escInit: KeyboardEventInit = {
-        key: "Escape",
-        code: "Escape",
-        keyCode: 27,
-        which: 27,
-        bubbles: true,
-        cancelable: true
+interface MedalRouterLike {
+    readonly state?: {
+        readonly location?: {
+            readonly pathname?: string;
+            readonly search?: string;
+        };
     };
-    (document.activeElement ?? document.body ?? document).dispatchEvent(new KeyboardEvent("keydown", escInit));
-    window.dispatchEvent(new KeyboardEvent("keydown", escInit));
+    navigate(to: string, options?: { readonly replace?: boolean }): void;
+}
 
+const navigateToLibrary = (): void => {
+    const holder = (globalThis as { dataRouter?: { promise?: Promise<MedalRouterLike> } }).dataRouter;
+    if (holder?.promise) {
+        void holder.promise.then(router => {
+            const loc = router.state?.location;
+            const target = loc?.pathname?.startsWith("/library") ? `${loc.pathname}${loc.search ?? ""}` : "/library";
+            router.navigate(target, { replace: true });
+        });
+        return;
+    }
+    const closeBtn = findClipCloseButton();
+    if (closeBtn) closeBtn.click();
+    else window.history.back();
+};
+
+const findClipCloseButton = (): HTMLElement | null => {
+    const candidates = [
+        ...Array.from(document.querySelectorAll<HTMLElement>('button[aria-label="Close"], [data-testid*="close"]')),
+        ...Array.from(document.querySelectorAll<HTMLElement>('[data-shape="close"], [data-shape="x"]'))
+            .map(icon => icon.closest<HTMLElement>("button, [role='button']"))
+            .filter((el): el is HTMLElement => el !== null)
+    ];
+    return candidates.find(el => !el.closest('[data-testid="app-title-bar"]') && el.offsetWidth > 0 && el.offsetHeight > 0) ?? null;
+};
+
+const closeExpandedClipView = (): void => {
     window.setTimeout(() => {
         if (!getVisibleMedalPlayer()) return;
-
-        const closeBtn =
-            document.querySelector<HTMLElement>(
-                'button[aria-label="Close"], button[aria-label="Back"], [data-testid*="close"]'
-            ) ??
-            document.querySelector<HTMLElement>('[data-shape="close"], [data-shape="x"], [data-shape="arrow-left"]')
-                ?.closest<HTMLElement>("button, [role='button']");
-
-        if (closeBtn) {
-            closeBtn.click();
-        } else {
-            window.history.back();
-        }
+        const closeBtn = findClipCloseButton();
+        if (closeBtn) closeBtn.click();
+        else navigateToLibrary();
     }, 50);
 };
 
@@ -440,6 +454,35 @@ const openMedalPlayerInWindowFullscreen = (card: HTMLElement): void => {
     }, 0);
 };
 
+const isBackdropClick = (target: EventTarget | null, playerRoot: HTMLElement): boolean => {
+    if (!(target instanceof HTMLElement)) return false;
+    if (
+        target.closest(
+            '[data-testid="app-title-bar"], nav, aside, [role="menu"], [role="listbox"], .mepluh-share-popover, #mepluh-changelog-modal'
+        )
+    ) {
+        return false;
+    }
+    if (
+        target.closest(
+            'button, a, input, textarea, select, label, video, img, [role="button"], [role="menuitem"], [role="slider"], #controls-inner-container, [data-slot="button-group"]'
+        )
+    ) {
+        return false;
+    }
+    if (target.matches('[data-slot="dialog-overlay"], [data-base-ui-backdrop], [data-radix-dialog-overlay]')) {
+        return true;
+    }
+    // Clicking directly on the preview modal backdrop / outer wrapper around the player (never siblings like details/comments)
+    const previewModal = document.querySelector<HTMLElement>('#clip-preview-modal-new, [data-testid="preview-modal"]');
+    if (previewModal && (target === previewModal || previewModal.contains(target))) {
+        if (target !== playerRoot && target.contains(playerRoot)) {
+            return true;
+        }
+    }
+    return false;
+};
+
 const isViewingVideo = (): boolean =>
     getVisibleMedalPlayer() !== null && document.querySelector('[class*="group/screenshot"]') === null;
 
@@ -478,6 +521,12 @@ export default definePlugin({
             description: "Expand videos to fill the Medal window instead of the whole screen.",
             default: true
         },
+        clickOutsideToExit: {
+            type: "boolean",
+            label: "Click outside to exit",
+            description: "Clicking the backdrop outside an expanded video returns to your library.",
+            default: true
+        },
         shareDropdownActions: {
             type: "boolean",
             label: "Copy Link & Copy File in share dropdown",
@@ -499,6 +548,7 @@ export default definePlugin({
     start({ options }) {
         const enableZoom = options.enableZoom;
         const windowFullscreen = options.windowFullscreen;
+        const clickOutsideToExit = options.clickOutsideToExit;
 
         if (document.head) {
             injectStyle();
@@ -696,6 +746,24 @@ export default definePlugin({
                 hasDragged = false;
                 event.preventDefault();
                 event.stopImmediatePropagation();
+                return;
+            }
+
+            if (
+                clickOutsideToExit &&
+                event.isTrusted &&
+                scale <= 1 &&
+                !document.fullscreenElement &&
+                !document.querySelector(`[${WINDOW_FS_ATTR}="true"], [role="menu"], [role="listbox"], .mepluh-share-popover, #mepluh-changelog-modal`)
+            ) {
+                const player = isViewingVideo() ? getVisibleMedalPlayer() : null;
+                if (player && isBackdropClick(event.target, player.root)) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    const closeBtn = findClipCloseButton();
+                    if (closeBtn) closeBtn.click();
+                    else navigateToLibrary();
+                }
             }
         };
 
@@ -773,6 +841,25 @@ export default definePlugin({
                         event.stopImmediatePropagation();
                         setWindowFullscreen(fsRoot, false, false, false);
                     }
+                    return;
+                }
+            }
+
+            // If viewing a video clip with no open dropdown/input, ensure Escape returns to the library
+            if (event.isTrusted && isViewingVideo() && !document.fullscreenElement) {
+                const activeEl = document.activeElement;
+                const isInput =
+                    activeEl instanceof HTMLInputElement ||
+                    activeEl instanceof HTMLTextAreaElement ||
+                    (activeEl instanceof HTMLElement && activeEl.isContentEditable);
+                const hasOverlay =
+                    document.querySelector('[role="menu"], [role="listbox"], #mepluh-changelog-modal') !== null;
+                if (!isInput && !hasOverlay) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    const closeBtn = findClipCloseButton();
+                    if (closeBtn) closeBtn.click();
+                    else navigateToLibrary();
                 }
             }
         };

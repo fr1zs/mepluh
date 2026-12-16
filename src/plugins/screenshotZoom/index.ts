@@ -45,7 +45,69 @@ let isZoomBadgeVisible = false;
 let currentOptions = {
     enableZoom: true,
     windowFullscreen: true,
+    clickOutsideToExit: true,
     copyButton: true
+};
+
+const isScreenshotBackdropClick = (target: EventTarget | null, screenshotContainer: HTMLElement): boolean => {
+    if (!(target instanceof HTMLElement)) return false;
+    if (
+        target.closest(
+            '[data-testid="app-title-bar"], nav, aside, [role="menu"], [role="listbox"], .mepluh-share-popover, #mepluh-changelog-modal'
+        )
+    ) {
+        return false;
+    }
+    if (
+        target.closest(
+            'button, a, input, textarea, select, label, video, img, [role="button"], [role="menuitem"], [role="slider"], [data-slot="button-group"], [class*="group/screenshot"]'
+        )
+    ) {
+        return false;
+    }
+    if (target.matches('[data-slot="dialog-overlay"], [data-base-ui-backdrop], [data-radix-dialog-overlay]')) {
+        return true;
+    }
+    const previewModal = document.querySelector<HTMLElement>('#clip-preview-modal-new, [data-testid="preview-modal"]');
+    if (previewModal && (target === previewModal || previewModal.contains(target))) {
+        if (target !== screenshotContainer && target.contains(screenshotContainer)) {
+            return true;
+        }
+    }
+    return false;
+};
+
+const exitScreenshotToLibrary = (): void => {
+    const candidates = [
+        ...Array.from(document.querySelectorAll<HTMLElement>('button[aria-label="Close"], [data-testid*="close"]')),
+        ...Array.from(document.querySelectorAll<HTMLElement>('[data-shape="close"], [data-shape="x"]'))
+            .map(icon => icon.closest<HTMLElement>("button, [role='button']"))
+            .filter((el): el is HTMLElement => el !== null)
+    ];
+    const closeBtn = candidates.find(el => !el.closest('[data-testid="app-title-bar"]') && el.offsetWidth > 0 && el.offsetHeight > 0);
+    if (closeBtn) {
+        closeBtn.click();
+        return;
+    }
+    const holder = (
+        globalThis as {
+            dataRouter?: {
+                promise?: Promise<{
+                    readonly state?: { readonly location?: { readonly pathname?: string; readonly search?: string } };
+                    navigate(to: string, options?: { readonly replace?: boolean }): void;
+                }>;
+            };
+        }
+    ).dataRouter;
+    if (holder?.promise) {
+        void holder.promise.then(router => {
+            const loc = router.state?.location;
+            const target = loc?.pathname?.startsWith("/library") ? `${loc.pathname}${loc.search ?? ""}` : "/library";
+            router.navigate(target, { replace: true });
+        });
+    } else {
+        window.history.back();
+    }
 };
 
 interface ScreenshotTarget {
@@ -151,7 +213,8 @@ const injectStyle = (): void => {
         [${FULLSCREEN_BTN_ATTR}="true"]:active {
             transform: scale(0.97);
         }
-        [${WINDOW_FS_ATTR}="true"] {
+        [${WINDOW_FS_ATTR}="true"],
+        [class*="group/screenshot"]:fullscreen {
             position: fixed !important;
             inset: 0 !important;
             z-index: 99999 !important;
@@ -166,7 +229,8 @@ const injectStyle = (): void => {
             align-items: center !important;
             justify-content: center !important;
         }
-        [${WINDOW_FS_ATTR}="true"] img {
+        [${WINDOW_FS_ATTR}="true"] img,
+        [class*="group/screenshot"]:fullscreen img {
             width: 100% !important;
             height: 100% !important;
             max-width: 100% !important;
@@ -531,6 +595,12 @@ export default definePlugin({
             description: "Expand screenshots to fill the Medal window instead of the whole screen.",
             default: true
         },
+        clickOutsideToExit: {
+            type: "boolean",
+            label: "Click outside to exit",
+            description: "Clicking the backdrop outside an expanded screenshot returns to your library.",
+            default: true
+        },
         copyButton: {
             type: "boolean",
             label: "Copy in share dropdown",
@@ -544,6 +614,7 @@ export default definePlugin({
         currentOptions = {
             enableZoom: options.enableZoom,
             windowFullscreen: options.windowFullscreen,
+            clickOutsideToExit: options.clickOutsideToExit,
             copyButton: options.copyButton
         };
 
@@ -614,10 +685,26 @@ export default definePlugin({
                 }
             }
 
-            if (!currentOptions.enableZoom) return;
-
             const found = getScreenshotTarget(event.target);
-            if (!found) return;
+            if (!found) {
+                if (
+                    currentOptions.clickOutsideToExit &&
+                    event.isTrusted &&
+                    scale <= 1 &&
+                    !document.fullscreenElement &&
+                    !document.querySelector(`[${WINDOW_FS_ATTR}="true"], [role="menu"], [role="listbox"], .mepluh-share-popover, #mepluh-changelog-modal`)
+                ) {
+                    const active = getActiveScreenshot();
+                    if (active && isScreenshotBackdropClick(event.target, active.container)) {
+                        event.preventDefault();
+                        event.stopImmediatePropagation();
+                        exitScreenshotToLibrary();
+                    }
+                }
+                return;
+            }
+
+            if (!currentOptions.enableZoom) return;
 
             event.preventDefault();
             event.stopImmediatePropagation();
@@ -769,6 +856,23 @@ export default definePlugin({
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 setWindowFullscreen(fsContainer, false);
+                return;
+            }
+
+            // If viewing a screenshot with no open dropdown/input, ensure Escape returns to the library
+            if (event.isTrusted && getActiveScreenshot() !== null && !document.fullscreenElement) {
+                const activeEl = document.activeElement;
+                const isInput =
+                    activeEl instanceof HTMLInputElement ||
+                    activeEl instanceof HTMLTextAreaElement ||
+                    (activeEl instanceof HTMLElement && activeEl.isContentEditable);
+                const hasOverlay =
+                    document.querySelector('[role="menu"], [role="listbox"], #mepluh-changelog-modal') !== null;
+                if (!isInput && !hasOverlay) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    exitScreenshotToLibrary();
+                }
             }
         };
 

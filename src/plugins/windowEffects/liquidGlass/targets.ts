@@ -1,5 +1,5 @@
 export const GLASS_TARGETS = [
-    '[data-testid="app-title-bar"]',
+    ".bg-neutral-1000 > .min-h-0.flex-1 > :first-child",
     ".bg-netural-1000 > .min-h-0.flex-1 > :first-child",
     '[data-testid="settings-page-container"] > .max-w-xs.shrink-0',
     '[data-slot="select-content"]',
@@ -13,4 +13,4 @@ export const GLASS_TARGETS = [
 
 export const GLASS_SELECTOR = GLASS_TARGETS.join(",");
 
-export const TRANSPARENT_BACKDROPS = [".bg-netural-1000", "html", "body", "#root"] as const;
+export const TRANSPARENT_BACKDROPS = [".bg-neutral-1000", ".bg-netural-1000", "html", "body", "#root"] as const;

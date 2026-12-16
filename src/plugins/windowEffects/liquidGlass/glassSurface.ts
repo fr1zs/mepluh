@@ -32,18 +32,10 @@ export class GlassSurface {
     public attach(): void {
         this.element.classList.add(GLASS_CLASS);
         if (getComputedStyle(this.element).position === "static") this.element.setAttribute("data-lg-positioned", "");
-        this.rebuild(true);
     }
 
-    public rebuild(materialize = false): void {
-        const geometry = measure(this.element);
-        if (!geometry || (this.geometry && geometry.width === this.geometry.width && geometry.height === this.geometry.height && geometry.radius === this.geometry.radius)) return;
-        this.geometry = geometry;
-        this.filter?.remove();
-        this.filter = this.registry.create(geometry, refractionFor(geometry), this.tuning);
-        this.element.style.setProperty("--lg-filter", `url(#${this.filter.id})`);
-        if (materialize) this.materialize(this.filter);
-        else this.filter.setStrength(1);
+    public rebuild(_materialize = false): void {
+        // Glass surfaces now use native CSS backdrop-filter instead of SVG displacement filters
     }
 
     public detach(): void {
