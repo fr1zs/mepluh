@@ -143,11 +143,11 @@ export const componentSources = {
     DialogContent: ["renderer-DialogRootContext", "r"],
     DialogHeader: ["renderer-DialogRootContext", "o"],
     DialogFooter: ["renderer-DialogRootContext", "a"],
-    DialogTitle: ["renderer-DialogRootContext", "l"],
+    DialogTitle: ["renderer-DialogRootContext", "s"],
     DialogDescription: ["renderer-DialogRootContext", "i"],
-    Tooltip: ["renderer-useHoverShared", "t"],
-    TooltipTrigger: ["renderer-useHoverShared", "r"],
-    TooltipContent: ["renderer-useHoverShared", "n"]
+    Tooltip: ["renderer-FloatingDelayGroup", "t"],
+    TooltipTrigger: ["renderer-FloatingDelayGroup", "r"],
+    TooltipContent: ["renderer-FloatingDelayGroup", "n"]
 } as const satisfies Record<Exclude<keyof MedalComponents, "Link">, Source>;
 
 const isRenderable = (value: unknown): boolean => typeof value === "function" || (typeof value === "object" && value !== null && "$$typeof" in value);

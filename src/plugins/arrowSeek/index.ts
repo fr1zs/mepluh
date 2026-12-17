@@ -11,6 +11,7 @@ let isDispatchingSyntheticNav = false;
 
 const isCaptionOrDescriptionBox = (el: HTMLElement): boolean => {
     if (el.id === "caption-input" || el.id === "description-input") return true;
+    if (el.closest('[data-testid="preview-modal-caption-input"]') !== null) return true;
     if (!(el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && TEXT_INPUT_TYPES.has(el.type)))) {
         return false;
     }
@@ -64,15 +65,26 @@ const triggerNativeMediaNavigation = (direction: "prev" | "next"): void => {
 
     isDispatchingSyntheticNav = true;
     try {
-        const synthetic = new KeyboardEvent("keydown", {
+        const keydown = new KeyboardEvent("keydown", {
             key: mappedKey,
             code: mappedCode,
             keyCode: mappedKeyCode,
             which: mappedKeyCode,
+            shiftKey: true,
             bubbles: true,
             cancelable: true
         });
-        document.dispatchEvent(synthetic);
+        document.dispatchEvent(keydown);
+        const keyup = new KeyboardEvent("keyup", {
+            key: mappedKey,
+            code: mappedCode,
+            keyCode: mappedKeyCode,
+            which: mappedKeyCode,
+            shiftKey: false,
+            bubbles: true,
+            cancelable: true
+        });
+        document.dispatchEvent(keyup);
     } finally {
         isDispatchingSyntheticNav = false;
     }
@@ -116,7 +128,8 @@ const findFooterContainer = (textNode: Text): HTMLElement | null => {
     while (el && el !== document.body && el !== document.documentElement) {
         if (SKIP_PARENT_TAGS.has(el.tagName)) return null;
         const text = el.textContent ?? "";
-        if (text.includes(HINT_PHRASE) && text.toLowerCase().includes("delete") && el.children.length >= 2) {
+        const lower = text.toLowerCase();
+        if (text.includes(HINT_PHRASE) && (lower.includes("delete") || lower.includes("trash")) && el.children.length >= 2) {
             return el;
         }
         el = el.parentElement;
@@ -133,9 +146,19 @@ const buildFooterHint = (container: HTMLElement, step: number, showClipPart: boo
     template.innerHTML = originalContainers.get(container) ?? container.innerHTML;
 
     const children = Array.from(template.children);
-    const arrowLeftOriginal = children[0] ?? null;
-    const arrowRightOriginal = children[1] ?? null;
-    const deleteIconOriginal = children[2] ?? null;
+    const arrowLeftOriginal =
+        children.find(el => el.matches('[data-shape="arrow-left"]') || el.querySelector('[data-shape="arrow-left"]') !== null) ??
+        children[0] ??
+        null;
+    const arrowRightOriginal =
+        children.find(el => el.matches('[data-shape="arrow-right"]') || el.querySelector('[data-shape="arrow-right"]') !== null) ??
+        children[1] ??
+        null;
+    const deleteIconOriginal =
+        children.find(el => (el.textContent ?? "").trim().toLowerCase() === "del") ??
+        children[children.length - 1] ??
+        null;
+    const deleteSuffix = (template.textContent ?? "").toLowerCase().includes("trash") ? " to move to Trash." : " to delete.";
 
     const navFirst = swapArrows ? arrowLeftOriginal?.cloneNode(true) : arrowLeftOriginal ? makeVerticalIcon(arrowLeftOriginal, "up") : null;
     const navSecond = swapArrows ? arrowRightOriginal?.cloneNode(true) : arrowRightOriginal ? makeVerticalIcon(arrowRightOriginal, "down") : null;
@@ -157,7 +180,7 @@ const buildFooterHint = (container: HTMLElement, step: number, showClipPart: boo
     }
 
     if (deleteIconOriginal) nodes.push(deleteIconOriginal.cloneNode(true));
-    nodes.push(document.createTextNode(" to delete."));
+    nodes.push(document.createTextNode(deleteSuffix));
 
     container.replaceChildren(...nodes);
     container.setAttribute(CUSTOM_HINT_ATTR, `${showClipPart ? "clip" : "media"}:${step}:${swapArrows ? "swapped" : "default"}`);
