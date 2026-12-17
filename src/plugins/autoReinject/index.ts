@@ -7,7 +7,7 @@ export default definePlugin({
     enabledByDefault: true,
     mainPatches: [
         {
-            find: "waitExitThenApplyUpdate(",
+            find: ".waitExitThenApplyUpdate(",
             replacement: {
                 match: /(\i)\.waitExitThenApplyUpdate\(/,
                 replace: "$self?.onBeforeMedalUpdate?.(),$1.waitExitThenApplyUpdate("
