@@ -10,8 +10,20 @@ const STUB_MARKER = `${MOD_NAME.toLowerCase()}Stub`;
 const GITHUB_COMMIT_API = "https://api.github.com/repos/fr1zs/mepluh/commits/main";
 const GITHUB_COMMIT_ATOM = "https://github.com/fr1zs/mepluh/commits/main.atom";
 const REPO_ZIP_URL = "https://github.com/fr1zs/mepluh/archive/refs/heads/main.zip";
+const LOCK_FILE_NAME = "mepluh-auto-reinject.lock";
+const LOCK_TTL_MS = 60_000;
 
 let spawned = false;
+
+const isRecentlySpawned = (lockPath: string): boolean => {
+    try {
+        if (!existsSync(lockPath)) return false;
+        const ts = Number(readFileSync(lockPath, "utf8").trim());
+        return Number.isFinite(ts) && Date.now() - ts < LOCK_TTL_MS;
+    } catch {
+        return false;
+    }
+};
 
 const escapePsSingleQuoted = (value: string): string => value.replace(/'/g, "''");
 
@@ -28,7 +40,7 @@ const resolveRepoDir = (dataDir: string): string => {
     return join(homedir(), "mepluh");
 };
 
-const buildReinjectScript = (repoDir: string, dataDir: string, medalExe: string): string => {
+const buildReinjectScript = (repoDir: string, dataDir: string, medalExe: string, lockPath: string): string => {
     const medalRoot = dirname(dirname(medalExe));
     const resourcesDir = join(medalRoot, "current", "resources");
     const appAsar = join(resourcesDir, "app.asar");
@@ -43,6 +55,7 @@ const buildReinjectScript = (repoDir: string, dataDir: string, medalExe: string)
         `$Host.UI.RawUI.WindowTitle = "Mepluh Auto-Reinject"`,
         `$repoDir = '${escapePsSingleQuoted(repoDir)}'`,
         `$dataDir = '${escapePsSingleQuoted(dataDir)}'`,
+        `$lockPath = '${escapePsSingleQuoted(lockPath)}'`,
         `$versionFile = '${escapePsSingleQuoted(versionFile)}'`,
         `$availableFile = '${escapePsSingleQuoted(availableFile)}'`,
         `$appAsar = '${escapePsSingleQuoted(appAsar)}'`,
@@ -103,6 +116,7 @@ const buildReinjectScript = (repoDir: string, dataDir: string, medalExe: string)
         ``,
         `        # Never touch any files inside Medal's folder while Update.exe is active`,
         `        if ($updaterRunning) {`,
+        `            $sawMedalExit = $true`,
         `            $dots++`,
         `            if ($dots % 5 -eq 0) {`,
         `                Write-Host "  Medal updater is running..." -ForegroundColor DarkGray`,
@@ -110,14 +124,14 @@ const buildReinjectScript = (repoDir: string, dataDir: string, medalExe: string)
         `            continue`,
         `        }`,
         ``,
-        `        if (-not $sawMedalExit) {`,
-        `            continue`,
-        `        }`,
-        ``,
         `        $hasStub = Test-IsMepluhStub $appAsar`,
         `        if ((Test-Path -LiteralPath $appAsar) -and (-not $hasStub)) {`,
         `            $updated = $true`,
         `            break`,
+        `        }`,
+        ``,
+        `        if (-not $sawMedalExit) {`,
+        `            continue`,
         `        }`,
         ``,
         `        if ($medalRunning -and $hasStub) {`,
@@ -233,32 +247,53 @@ const buildReinjectScript = (repoDir: string, dataDir: string, medalExe: string)
         `    Read-Host "Press Enter to close"`,
         `} finally {`,
         `    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue`,
+        `    Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue`,
         `}`,
         `if ($failed) { exit 1 } else { exit 0 }`
     ].join("\r\n");
 };
 
+const spawnReinjectWatcher = (
+    paths: { readonly data: string },
+    log: { info(message: string): void; error(message: string, error?: unknown): void },
+    trigger: string
+): void => {
+    if (spawned) return;
+    const lockPath = join(tmpdir(), LOCK_FILE_NAME);
+    if (isRecentlySpawned(lockPath)) {
+        spawned = true;
+        log.info(`Auto-reinject watcher already active (skipping duplicate ${trigger} trigger)`);
+        return;
+    }
+    spawned = true;
+    try {
+        const repoDir = resolveRepoDir(paths.data);
+        const scriptPath = join(tmpdir(), "mepluh-auto-reinject.ps1");
+        writeFileSync(lockPath, String(Date.now()), "utf8");
+        writeFileSync(scriptPath, buildReinjectScript(repoDir, paths.data, process.execPath, lockPath), "utf8");
+
+        const child = spawn(
+            "cmd.exe",
+            ["/c", "start", '"Mepluh Auto-Reinject"', "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", `"${scriptPath}"`],
+            { cwd: tmpdir(), detached: true, stdio: "ignore", windowsVerbatimArguments: true }
+        );
+        child.unref();
+        log.info(`Spawned auto-reinject watcher (${trigger}) for repo: ${repoDir}`);
+    } catch (error) {
+        spawned = false;
+        log.error(`Failed to spawn auto-reinject watcher (${trigger})`, error);
+    }
+};
+
 export default defineNative(autoReinject, {
+    preReady({ paths, log }) {
+        if (process.argv.includes("--veloapp-obsolete")) {
+            spawnReinjectWatcher(paths, log, "veloapp-obsolete");
+        }
+    },
     hooks: {
         onBeforeMedalUpdate({ paths, log }) {
-            if (spawned) return;
-            spawned = true;
-            try {
-                const repoDir = resolveRepoDir(paths.data);
-                const scriptPath = join(tmpdir(), "mepluh-auto-reinject.ps1");
-                writeFileSync(scriptPath, buildReinjectScript(repoDir, paths.data, process.execPath), "utf8");
-
-                const child = spawn(
-                    "cmd.exe",
-                    ["/c", "start", '"Mepluh Auto-Reinject"', "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
-                    { cwd: tmpdir(), detached: true, stdio: "ignore", windowsVerbatimArguments: true }
-                );
-                child.unref();
-                log.info(`Spawned auto-reinject watcher for repo: ${repoDir}`);
-            } catch (error) {
-                spawned = false;
-                log.error("Failed to spawn auto-reinject watcher", error);
-            }
+            spawnReinjectWatcher(paths, log, "waitExitThenApplyUpdate");
         }
     }
 });

@@ -1,4 +1,3 @@
-import { chunkMarker } from "@shared/chunkPatches";
 import { definePlugin } from "@shared/plugin";
 
 export default definePlugin({
@@ -8,7 +7,7 @@ export default definePlugin({
     enabledByDefault: true,
     patches: [
         {
-            find: chunkMarker("renderer-MedalPlayerSettings"),
+            find: "this.props.localFileUrl:void 0",
             replacement: {
                 match: /\(\i\?this\.props\.localFileUrl:void 0\)\|\|this\.props\.content\?\.contentUrlHls\|\|this\.props\.content\?\.contentUrl\|\|""/,
                 replace:
@@ -16,7 +15,7 @@ export default definePlugin({
             }
         },
         {
-            find: chunkMarker("renderer-MedalPlayerSettings"),
+            find: "this.state.useLocalFile?this.updateState({useLocalFile:!1}",
             replacement: {
                 match: /this\.state\.useLocalFile\?this\.updateState\(\{useLocalFile:!1\}/,
                 replace:
@@ -24,7 +23,7 @@ export default definePlugin({
             }
         },
         {
-            find: chunkMarker("renderer-MedalPlayerSettings"),
+            find: "this.checkContentUrlExpiration=()=>{",
             replacement: {
                 match: /this\.checkContentUrlExpiration=\(\)=>\{/,
                 replace:

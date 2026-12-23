@@ -10,6 +10,7 @@ import type { SettingsStore } from "./settingsStore";
 
 export class NativeRuntime implements NativeHost {
     private readonly activated = new Map<string, ActivatedNative>();
+    private readonly earlyHooks = new Map<string, PatchHooks>();
     private readonly active: readonly NativeBinding[];
     public readonly pluginNames: readonly string[];
 
@@ -21,6 +22,13 @@ export class NativeRuntime implements NativeHost {
     ) {
         this.pluginNames = bindings.map(binding => binding.plugin.name);
         this.active = bindings.filter(binding => isEnabled(binding.plugin, store.current));
+        for (const binding of this.active) {
+            try {
+                this.earlyHooks.set(binding.plugin.name, binding.prepare(this));
+            } catch (error) {
+                this.log.error(`Failed to prepare native for ${binding.plugin.name}`, error);
+            }
+        }
     }
 
     public get blocklists(): readonly NativeBinding["blocklist"][] {
@@ -38,7 +46,7 @@ export class NativeRuntime implements NativeHost {
     }
 
     public hooksOf(plugin: string): PatchHooks | undefined {
-        return this.activated.get(plugin)?.hooks;
+        return this.activated.get(plugin)?.hooks ?? this.earlyHooks.get(plugin);
     }
 
     public options<TSchema extends OptionsSchema>(plugin: PluginDefinition<TSchema>): ResolvedOptions<TSchema> {

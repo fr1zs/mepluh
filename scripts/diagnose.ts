@@ -65,6 +65,8 @@ const chunkFiles = files.filter(file => /(^|\/)chunks\/renderer-[^/]+\.js$/.test
 console.log(`Found ${chunkFiles.length} renderer chunks inside the archive.\n`);
 
 const byBase = new Map(chunkFiles.map(file => [file.split("/").pop()!.replace(/\.js$/, ""), file]));
+const rendererEntry = files.find(file => /(^|\/)renderer\.min\.js$/.test(file));
+if (rendererEntry) byBase.set("renderer.min", rendererEntry);
 const cache = new Map<string, string>();
 const load = async (file: string): Promise<string> => {
     const hit = cache.get(file);

@@ -3,6 +3,12 @@ import noTelemetry from ".";
 
 export default defineNative(noTelemetry, {
     blocklist: {
-        urls: ["*://*.amplitude.com/*", "*://*.sentry.io/*", "*://browser.sentry-cdn.com/*", "*://events.launchdarkly.com/*"]
+        urls: [
+            "*://*.amplitude.com/*",
+            "*://*.sentry.io/*",
+            "*://sentry.medal.tv/*",
+            "*://browser.sentry-cdn.com/*",
+            "*://events.launchdarkly.com/*"
+        ]
     }
 });

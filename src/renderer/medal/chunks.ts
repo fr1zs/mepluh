@@ -2,7 +2,8 @@ export type ChunkModule = Readonly<Record<string, unknown>>;
 
 const cache = new Map<string, Promise<ChunkModule>>();
 
-const chunkUrl = (chunk: string): string => new URL(`./chunks/${chunk}.js`, document.baseURI).href;
+const chunkUrl = (chunk: string): string =>
+    new URL(chunk === "renderer.min" ? "./renderer.min.js" : `./chunks/${chunk}.js`, document.baseURI).href;
 
 export const importChunk = (chunk: string): Promise<ChunkModule> => {
     const cached = cache.get(chunk);

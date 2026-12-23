@@ -1,4 +1,3 @@
-import { chunkMarker } from "@shared/chunkPatches";
 import { definePlugin } from "@shared/plugin";
 import { parseOverrides, type FlagMap } from "./overrides";
 
@@ -26,10 +25,10 @@ export default definePlugin({
             }
         },
         {
-            find: chunkMarker("renderer-ldFlags"),
+            find: 'runtimeState.getSync("ldFlags")))',
             replacement: {
-                match: /=\((\i),(\i)\)=>(\i)\[\1\]\?\?\2/,
-                replace: "=($1,$2)=>$self.apply($3)[$1]??$2"
+                match: /(getSync\("ldFlags"\)\)\);(?:var|const|let) \i=\(\)=>(\i),\i=)\((\i),(\i)\)=>\2\[\3\]\?\?\4/,
+                replace: "$1($3,$4)=>$self.apply($2)[$3]??$4"
             }
         }
     ],

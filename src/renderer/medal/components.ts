@@ -102,11 +102,11 @@ export interface MedalUi {
 export type Source = readonly [chunk: string, exportName: string];
 
 export const factorySources = {
-    React: ["renderer-react.production", "t"],
-    runtime: ["renderer-react-jsx-runtime.production", "t"]
+    React: ["renderer.min", "Cw"],
+    runtime: ["renderer.min", "mw"]
 } as const satisfies Record<"React" | "runtime", Source>;
 
-export const toastSource: Source = ["renderer-toast", "r"];
+export const toastSource: Source = ["renderer.min", "sC"];
 
 export const componentSources = {
     Page: ["renderer-SettingConfig", "n"],
@@ -118,36 +118,36 @@ export const componentSources = {
     ErrorText: ["renderer-SettingConfig", "i"],
     Header: ["renderer-SettingHeader", "t"],
     Row: ["renderer-SettingRow", "t"],
-    SubSection: ["renderer-SettingSubSection", "n"],
-    Switch: ["renderer-SettingsSwitch", "t"],
-    Textarea: ["renderer-textarea", "t"],
-    Button: ["renderer-Button", "t"],
+    SubSection: ["renderer-SettingSubSection", "t"],
+    Switch: ["renderer.min", "Mc"],
+    Textarea: ["renderer.min", "Sd"],
+    Button: ["renderer.min", "dC"],
     Notice: ["renderer-SettingNotice", "t"],
-    Icon: ["renderer-icon-assets-provider", "t"],
-    Badge: ["renderer-badge", "t"],
-    Separator: ["renderer-separator.2", "t"],
-    EmptyState: ["renderer-EmptyState", "t"],
-    Skeleton: ["renderer-skeleton", "t"],
-    InputGroup: ["renderer-input-group", "t"],
-    InputGroupInput: ["renderer-input-group", "i"],
-    InputGroupAddon: ["renderer-input-group", "n"],
-    Select: ["renderer-usePreviousValue", "t"],
-    SelectTrigger: ["renderer-usePreviousValue", "o"],
-    SelectValue: ["renderer-usePreviousValue", "s"],
-    SelectContent: ["renderer-usePreviousValue", "n"],
-    SelectItem: ["renderer-usePreviousValue", "i"],
-    Tabs: ["renderer-getCssDimensions", "t"],
-    TabsList: ["renderer-getCssDimensions", "i"],
-    TabsTrigger: ["renderer-getCssDimensions", "a"],
-    Dialog: ["renderer-DialogRootContext", "t"],
-    DialogContent: ["renderer-DialogRootContext", "r"],
-    DialogHeader: ["renderer-DialogRootContext", "o"],
-    DialogFooter: ["renderer-DialogRootContext", "a"],
-    DialogTitle: ["renderer-DialogRootContext", "s"],
-    DialogDescription: ["renderer-DialogRootContext", "i"],
-    Tooltip: ["renderer-FloatingDelayGroup", "t"],
-    TooltipTrigger: ["renderer-FloatingDelayGroup", "r"],
-    TooltipContent: ["renderer-FloatingDelayGroup", "n"]
+    Icon: ["renderer.min", "yC"],
+    Badge: ["renderer.min", "Lu"],
+    Separator: ["renderer.min", "Ph"],
+    EmptyState: ["renderer.min", "lm"],
+    Skeleton: ["renderer.min", "Ch"],
+    InputGroup: ["renderer.min", "ch"],
+    InputGroupInput: ["renderer.min", "dh"],
+    InputGroupAddon: ["renderer.min", "lh"],
+    Select: ["renderer.min", "Cd"],
+    SelectTrigger: ["renderer.min", "Od"],
+    SelectValue: ["renderer.min", "kd"],
+    SelectContent: ["renderer.min", "wd"],
+    SelectItem: ["renderer.min", "Ed"],
+    Tabs: ["renderer.min", "up"],
+    TabsList: ["renderer.min", "pp"],
+    TabsTrigger: ["renderer.min", "mp"],
+    Dialog: ["renderer.min", "Fh"],
+    DialogContent: ["renderer.min", "Lh"],
+    DialogHeader: ["renderer.min", "Bh"],
+    DialogFooter: ["renderer.min", "zh"],
+    DialogTitle: ["renderer.min", "Vh"],
+    DialogDescription: ["renderer.min", "Rh"],
+    Tooltip: ["renderer.min", "Uf"],
+    TooltipTrigger: ["renderer.min", "Gf"],
+    TooltipContent: ["renderer.min", "Wf"]
 } as const satisfies Record<Exclude<keyof MedalComponents, "Link">, Source>;
 
 const isRenderable = (value: unknown): boolean => typeof value === "function" || (typeof value === "object" && value !== null && "$$typeof" in value);

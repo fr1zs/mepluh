@@ -21,6 +21,7 @@ export interface PluginNative<TSchema extends OptionsSchema> {
     readonly blocklist?: Partial<Blocklist>;
     readonly handlers?: Readonly<Record<string, NativeHandler<TSchema>>>;
     readonly hooks?: Readonly<Record<string, NativeHandler<TSchema>>>;
+    preReady?(context: MainContext<TSchema>): void;
     start?(context: MainContext<TSchema>): void;
 }
 
@@ -42,11 +43,22 @@ export interface ActivatedNative {
 export interface NativeBinding {
     readonly plugin: PluginDefinition;
     readonly blocklist: Blocklist;
+    prepare(host: NativeHost): PatchHooks;
     start(host: NativeHost): ActivatedNative;
 }
 
+const createContext = <TSchema extends OptionsSchema>(plugin: PluginDefinition<TSchema>, host: NativeHost): MainContext<TSchema> => ({
+    options: host.options(plugin),
+    paths: host.paths,
+    log: host.log.child(plugin.name),
+    broadcast: (event, payload) => host.broadcast(plugin.name, event, payload)
+});
+
 const bind = <TSchema extends OptionsSchema>(context: MainContext<TSchema>, functions: Readonly<Record<string, NativeHandler<TSchema>>> | undefined) =>
     Object.entries(functions ?? {}).map(([name, handler]) => [name, (args: readonly unknown[]) => handler(context, ...args)] as const);
+
+const bindHooks = <TSchema extends OptionsSchema>(context: MainContext<TSchema>, functions: Readonly<Record<string, NativeHandler<TSchema>>> | undefined): PatchHooks =>
+    Object.fromEntries(bind(context, functions).map(([name, call]) => [name, (...args: readonly unknown[]) => call(args)]));
 
 export const defineNative = <TSchema extends OptionsSchema>(plugin: PluginDefinition<TSchema>, native: PluginNative<TSchema>): NativeBinding => ({
     plugin,
@@ -54,17 +66,17 @@ export const defineNative = <TSchema extends OptionsSchema>(plugin: PluginDefini
         urls: native.blocklist?.urls ?? [],
         partitions: native.blocklist?.partitions ?? []
     },
+    prepare(host) {
+        const context = createContext(plugin, host);
+        native.preReady?.(context);
+        return bindHooks(context, native.hooks);
+    },
     start(host) {
-        const context: MainContext<TSchema> = {
-            options: host.options(plugin),
-            paths: host.paths,
-            log: host.log.child(plugin.name),
-            broadcast: (event, payload) => host.broadcast(plugin.name, event, payload)
-        };
+        const context = createContext(plugin, host);
         native.start?.(context);
         return {
             handlers: new Map(bind(context, native.handlers)),
-            hooks: Object.fromEntries(bind(context, native.hooks).map(([name, call]) => [name, (...args: readonly unknown[]) => call(args)]))
+            hooks: bindHooks(context, native.hooks)
         };
     }
 });

@@ -11,8 +11,8 @@ export default definePlugin({
     patches: [
         ...AD_COMPONENT_CHUNKS.map(nullComponentExport),
         {
-            find: '["ads-enabled"]??!0',
-            replacement: { match: '["ads-enabled"]??!0', replace: '["ads-enabled"]&&!1' }
+            find: '["ads-enabled"]!==!1',
+            replacement: { match: '["ads-enabled"]!==!1', replace: '["ads-enabled"]&&!1' }
         },
         {
             find: '"ads-enabled",!0',

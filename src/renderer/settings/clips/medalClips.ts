@@ -4,7 +4,7 @@ import type { Source } from "../../medal/components";
 const SCREEN_RECORDING_CATEGORY_IDS = ["4533", "1b7CpvXVSuB"] as const;
 const PAGE_SIZE = 500;
 
-export const changeGameSource: Source = ["renderer-audio-streams", "m"];
+export const changeGameSource: Source = ["renderer.min", "il"];
 
 type MedalChangeGameFn = (localContentId: string, categoryId: string) => Promise<boolean>;
 
