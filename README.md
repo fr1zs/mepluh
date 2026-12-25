@@ -16,15 +16,15 @@
 - 🕵️ **No telemetry.** Analytics, session replay and crash reporting are blocked.
 - ⚙️ **Native settings.** Mepluh lives inside Medal's own settings, built with Medal's own components.
 - 🔄 **One-click updates.** Check for updates and patch Medal straight from the Mepluh settings tab.
-- 🎨 **Themes & Custom Accent.** OLED, Catppuccin, AMD Red, Transparency, your own `.css` files or any theme URL, plus a native Custom Accent Color picker applied live (including in-game overlay).
-- 🫧 **Window Effects.** Live-configurable Acrylic, Mica, and Tabbed Mica backdrops with mouse-reactive outlines and transparency presets (zero restart required).
+- 🎨 **Themes & Custom Accent.** Built-in, local, and URL themes plus a live Custom Accent Color picker.
+- 🫧 **Window Effects.** Live Acrylic, Mica, and Tabbed Mica backdrops with mouse-reactive outlines.
 - ✏️ **Custom CSS.** A built-in Monaco editor with autocomplete and live preview.
-- 💾 **Settings Backup & Restore.** Export and import all plugin settings, hotkeys, themes, custom accent color, and Custom CSS in a single JSON file.
-- ⌨️ **Custom Hotkeys.** Rebind shortcuts for seeking, playback speed, frame stepping, frame screenshots, file copying, and fullscreen.
-- 📐 **Compact Library.** Fit more clips on screen with adjustable card density, tighter spacing, full-width grid, and thumbnail-only mode.
+- 💾 **Settings Backup & Restore.** Export and import all settings, hotkeys, themes, and Custom CSS as JSON.
+- ⌨️ **Custom Hotkeys.** Rebind shortcuts for seeking, playback speed, frame stepping, and copying.
+- 📐 **Compact Library.** Fit more clips on screen with smaller cards, tighter spacing, and full-width mode.
 - ⏩ **Arrow seeking.** Scrub through clips and switch between media using customizable arrow keys.
-- 🔍 **Screenshot fixes.** Zoom and pan into screenshots, window or full-screen expand, Copy in the share dropdown, and Escape/click-outside to exit.
-- 🔎 **Video fixes.** Zoom and pan, window-only fullscreen, playback speed & frame stepping, quick PNG frame screenshots, and Copy Link / Copy File in the share dropdown.
+- 🔍 **Screenshot fixes.** Zoom and pan, window or full-screen expand, and Copy in the share dropdown.
+- 🔎 **Video fixes.** Zoom and pan, speed & frame stepping, quick frame screenshots, and Copy Link / File.
 - 🎬 **Start on clips.** Launch straight into your clips library on startup instead of the home feed.
 - 🖥️ **Desktop game detection.** Categorizes Screen Recording clips under the running game, if any.
 - 🗂️ **Clip categorizer.** Batch-categorize old Screen Recording clips into their game folders.
