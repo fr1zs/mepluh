@@ -483,8 +483,12 @@ const isBackdropClick = (target: EventTarget | null, playerRoot: HTMLElement): b
     return false;
 };
 
-const isViewingVideo = (): boolean =>
-    getVisibleMedalPlayer() !== null && document.querySelector('[class*="group/screenshot"]') === null;
+const isViewingVideo = (): boolean => {
+    if (getVisibleMedalPlayer() === null) return false;
+    const modal = document.querySelector<HTMLElement>('#clip-preview-modal-new, [data-testid="preview-modal"]');
+    const screenshot = (modal ?? document).querySelector<HTMLElement>('[class*="group/screenshot"]');
+    return !(screenshot && screenshot.offsetWidth > 0 && screenshot.offsetHeight > 0);
+};
 
 const getActiveVideoFilePath = (): string | null => {
     const player = getVisibleMedalPlayer();

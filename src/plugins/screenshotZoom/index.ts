@@ -246,11 +246,14 @@ const removeStyle = (): void => {
 };
 
 const getActiveScreenshot = (): ScreenshotTarget | null => {
-    const container = document.querySelector<HTMLElement>('[class*="group/screenshot"]');
-    if (!container) return null;
-    const img = container.querySelector<HTMLImageElement>("img[alt='Screenshot'], img");
-    if (!img) return null;
-    return { container, img };
+    const modal = document.querySelector<HTMLElement>('#clip-preview-modal-new, [data-testid="preview-modal"]');
+    const containers = (modal ?? document).querySelectorAll<HTMLElement>('[class*="group/screenshot"]');
+    for (const container of containers) {
+        if (container.offsetWidth === 0 || container.offsetHeight === 0) continue;
+        const img = container.querySelector<HTMLImageElement>("img[alt='Screenshot'], img");
+        if (img) return { container, img };
+    }
+    return null;
 };
 
 const getScreenshotTarget = (target: EventTarget | null): ScreenshotTarget | null => {

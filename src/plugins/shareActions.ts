@@ -8,6 +8,7 @@ const PRIMARY_ACTION_ATTR = "data-mepluh-primary-action";
 
 const KNOWN_SHARE_LABELS = [
     "post",
+    "post recording",
     "post to profile",
     "create link",
     "copy link",
@@ -190,11 +191,23 @@ const setButtonDisplay = (btn: HTMLButtonElement, label: string, iconShape: stri
         icon.setAttribute("data-shape", iconShape);
         icon.style.maskImage = `url("./src/assets/icons/standard/${iconShape}.svg")`;
     }
-    for (const node of Array.from(btn.childNodes)) {
-        if (node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? "").trim().length > 0) {
-            node.nodeValue = label;
-            return;
+    const walker = document.createTreeWalker(btn, NodeFilter.SHOW_TEXT);
+    let firstText: Text | null = null;
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+        const textNode = node as Text;
+        if (textNode.parentElement?.closest('[data-slot="standard-icon"]')) continue;
+        if ((textNode.nodeValue ?? "").trim().length > 0) {
+            if (!firstText) {
+                firstText = textNode;
+            } else {
+                textNode.nodeValue = "";
+            }
         }
+    }
+    if (firstText) {
+        firstText.nodeValue = label;
+        return;
     }
     btn.appendChild(document.createTextNode(label));
 };
@@ -209,12 +222,32 @@ const isKnownShareButtonText = (text: string): boolean => {
     return KNOWN_SHARE_LABELS.some(label => normalized === label || (label.length > 4 && normalized.includes(label)));
 };
 
+const isVisibleElement = (el: HTMLElement): boolean => el.isConnected && el.offsetWidth > 0 && el.offsetHeight > 0;
+
 const findShareButtonGroup = (): { primary: HTMLButtonElement; chevron: HTMLButtonElement } | null => {
-    if (cachedShareGroup && cachedShareGroup.primary.isConnected && cachedShareGroup.chevron.isConnected) {
+    if (cachedShareGroup && isVisibleElement(cachedShareGroup.primary) && isVisibleElement(cachedShareGroup.chevron)) {
         return cachedShareGroup;
     }
+
+    // Prefer Medal's explicit primary share button testid inside the active preview modal
+    const testIdButtons = document.querySelectorAll<HTMLButtonElement>('[data-testid="preview-modal-button-post"]');
+    for (const primary of testIdButtons) {
+        if (!isVisibleElement(primary)) continue;
+        const group = primary.closest<HTMLElement>('[data-slot="button-group"]');
+        if (!group) continue;
+        const buttons = Array.from(group.children).filter(
+            (el): el is HTMLButtonElement => el instanceof HTMLButtonElement && el.getAttribute("data-slot") === "button"
+        );
+        const chevron = buttons.find(btn => btn !== primary && getButtonText(btn).length === 0);
+        if (chevron && isVisibleElement(chevron)) {
+            cachedShareGroup = { primary, chevron };
+            return cachedShareGroup;
+        }
+    }
+
     const groups = document.querySelectorAll<HTMLElement>('[data-slot="button-group"]');
     for (const group of groups) {
+        if (!isVisibleElement(group)) continue;
         const buttons = Array.from(group.children).filter(
             (el): el is HTMLButtonElement => el instanceof HTMLButtonElement && el.getAttribute("data-slot") === "button"
         );
@@ -302,6 +335,10 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
     let activeDefaultId: string | "native" = resolveInitialDefault(config.storageKey, config.initialDefaultId);
     let capturePointerDown: ((event: PointerEvent) => void) | undefined;
     let captureSwallow: ((event: Event) => void) | undefined;
+    let observedPrimaryBtn: HTMLButtonElement | null = null;
+    let primaryBtnObserver: MutationObserver | undefined;
+    let primaryResyncRaf: number | undefined;
+    let applyingPrimary = false;
     const ownActionIds = new Set(config.actions.map(action => action.id));
 
     const getActionById = (id: string | "native"): CustomShareAction | undefined =>
@@ -338,7 +375,29 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
         }
     };
 
+    const watchPrimaryButton = (btn: HTMLButtonElement): void => {
+        if (observedPrimaryBtn === btn) return;
+        primaryBtnObserver?.disconnect();
+        observedPrimaryBtn = btn;
+        primaryBtnObserver = new MutationObserver(() => {
+            if (applyingPrimary) return;
+            if (primaryResyncRaf !== undefined) return;
+            primaryResyncRaf = requestAnimationFrame(() => {
+                primaryResyncRaf = undefined;
+                sync();
+            });
+        });
+        primaryBtnObserver.observe(btn, {
+            childList: true,
+            subtree: true,
+            characterData: true,
+            attributes: true,
+            attributeFilter: ["data-shape", "style"]
+        });
+    };
+
     const applyPrimaryButton = (btn: HTMLButtonElement, action: CustomShareAction, labelOverride?: string): void => {
+        watchPrimaryButton(btn);
         if (btn.dataset.mepluhFeedbackActive === "true") return;
         if (!btn.hasAttribute(PRIMARY_ACTION_ATTR)) {
             btn.dataset.mepluhOrigLabel = getButtonText(btn);
@@ -346,11 +405,21 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
             btn.dataset.mepluhOrigIcon = icon?.getAttribute("data-shape") ?? "post";
         }
         const label = labelOverride ?? action.label;
-        const signature = `${action.id}:${label}`;
-        if (btn.dataset.mepluhPrimarySig !== signature) {
-            btn.setAttribute(PRIMARY_ACTION_ATTR, action.id);
-            btn.dataset.mepluhPrimarySig = signature;
-            setButtonDisplay(btn, label, action.iconShape);
+        const icon = btn.querySelector<HTMLElement>('[data-slot="standard-icon"]');
+        const iconMismatch =
+            icon !== null &&
+            (icon.getAttribute("data-shape") !== action.iconShape || !icon.style.maskImage.includes(`/standard/${action.iconShape}.svg`));
+        const needsUpdate = btn.getAttribute(PRIMARY_ACTION_ATTR) !== action.id || getButtonText(btn) !== label || iconMismatch;
+
+        if (needsUpdate) {
+            applyingPrimary = true;
+            try {
+                btn.setAttribute(PRIMARY_ACTION_ATTR, action.id);
+                btn.dataset.mepluhPrimarySig = `${action.id}:${label}`;
+                setButtonDisplay(btn, label, action.iconShape);
+            } finally {
+                applyingPrimary = false;
+            }
         }
     };
 
@@ -695,6 +764,13 @@ export const createShareDropdownController = (config: ShareDropdownControllerOpt
             window.clearTimeout(feedbackTimer);
             feedbackTimer = undefined;
         }
+        if (primaryResyncRaf !== undefined) {
+            cancelAnimationFrame(primaryResyncRaf);
+            primaryResyncRaf = undefined;
+        }
+        primaryBtnObserver?.disconnect();
+        primaryBtnObserver = undefined;
+        observedPrimaryBtn = null;
         if (capturePointerDown) {
             window.removeEventListener("pointerdown", capturePointerDown, true);
             capturePointerDown = undefined;
