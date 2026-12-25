@@ -1,3 +1,4 @@
+import { matchesKeybind } from "@shared/keybinds";
 import { definePlugin } from "@shared/plugin";
 import { createShareDropdownController, type ShareDropdownController } from "../shareActions";
 
@@ -20,6 +21,9 @@ const FULLSCREEN_BTN_SELECTOR =
 const FULLSCREEN_ICON_SELECTOR =
     '[data-shape="controls-maximize"], [data-shape="controls-minimize"], [data-shape="maximize"], [data-shape="fullscreen"]';
 
+const SPEED_STORAGE_KEY = "mepluh-video-playback-speed";
+const SPEED_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
+
 let clickHandler: ((event: MouseEvent) => void) | undefined;
 let pointerDownHandler: ((event: PointerEvent) => void) | undefined;
 let pointerUpHandler: ((event: PointerEvent) => void) | undefined;
@@ -29,7 +33,9 @@ let mouseUpHandler: ((event: MouseEvent) => void) | undefined;
 let wheelHandler: ((event: WheelEvent) => void) | undefined;
 let keyDownHandler: ((event: KeyboardEvent) => void) | undefined;
 let fullscreenChangeHandler: (() => void) | undefined;
+let videoMediaHandler: ((event: Event) => void) | undefined;
 let zoomBadgeTimer: number | undefined;
+let rememberedSpeed = 1;
 
 let pendingFsObserver: MutationObserver | undefined;
 let pendingFsTimer: number | undefined;
@@ -210,6 +216,83 @@ const ensureZoomBadge = (root: HTMLElement): HTMLDivElement => {
         root.appendChild(badge);
     }
     return badge;
+};
+
+const flashStatusBadge = (root: HTMLElement, text: string, title?: string): void => {
+    const badge = ensureZoomBadge(root);
+    badge.textContent = text;
+    badge.dataset.zoomed = "false";
+    badge.title = title ?? text;
+    badge.setAttribute(ZOOM_VISIBLE_ATTR, "true");
+
+    if (zoomBadgeTimer !== undefined) {
+        window.clearTimeout(zoomBadgeTimer);
+    }
+    zoomBadgeTimer = window.setTimeout(() => {
+        zoomBadgeTimer = undefined;
+        badge.removeAttribute(ZOOM_VISIBLE_ATTR);
+    }, ZOOM_BADGE_VISIBLE_MS);
+};
+
+const readSavedSpeed = (): number => {
+    try {
+        const raw = Number.parseFloat(window.localStorage?.getItem(SPEED_STORAGE_KEY) ?? "");
+        if (Number.isFinite(raw) && raw >= 0.25 && raw <= 2) return raw;
+    } catch {
+        // Ignore storage errors
+    }
+    return 1;
+};
+
+const writeSavedSpeed = (speed: number): void => {
+    try {
+        window.localStorage?.setItem(SPEED_STORAGE_KEY, String(speed));
+    } catch {
+        // Ignore storage errors
+    }
+};
+
+const formatSpeed = (speed: number): string => `${Number(speed.toFixed(2))}x`;
+
+const isTypingTarget = (target: EventTarget | null): boolean => {
+    const check = (el: Element | null): boolean => {
+        if (!el) return false;
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+        if (el instanceof HTMLElement && el.isContentEditable) return true;
+        return el.closest('[contenteditable="true"], [role="textbox"], [data-testid="preview-modal-caption-input"]') !== null;
+    };
+    return check(target instanceof Element ? target : null) || check(document.activeElement);
+};
+
+const hasBlockingOverlay = (): boolean => {
+    if (document.documentElement?.dataset.mepluhKeybindRecording === "true") return true;
+    if (document.querySelector('[role="menu"], [role="listbox"], #mepluh-changelog-modal') !== null) return true;
+    return Array.from(document.querySelectorAll('[role="dialog"]')).some(
+        el =>
+            el.id !== "clip-preview-modal-new" &&
+            el.getAttribute("data-testid") !== "preview-modal" &&
+            el.querySelector('#clip-preview-modal-new, [data-testid="preview-modal"]') === null
+    );
+};
+
+const copyCurrentVideoFrame = async (player: PlayerTarget): Promise<void> => {
+    const { video, root } = player;
+    const width = video.videoWidth;
+    const height = video.videoHeight;
+    if (video.readyState < 2 || !width || !height) return;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, width, height);
+
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
+    if (!blob) return;
+
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    flashStatusBadge(root, "Frame copied!", "Copied video frame as PNG");
 };
 
 const flashZoomBadge = (root: HTMLElement): void => {
@@ -509,7 +592,7 @@ const getActiveVideoFilePath = (): string | null => {
 
 export default definePlugin({
     name: "VideoFixes",
-    description: "Scroll-wheel zoom and pan on videos, optional window-only fullscreen, and Copy Link / Copy File in the share dropdown.",
+    description: "Zoom & pan, window fullscreen, playback speed & frame stepping, quick frame screenshots, and Copy Link / Copy File.",
     category: "Experimental",
     enabledByDefault: true,
     options: {
@@ -530,6 +613,84 @@ export default definePlugin({
             label: "Click outside to exit",
             description: "Clicking the backdrop outside an expanded video returns to your library.",
             default: true
+        },
+        playbackSpeedShortcuts: {
+            type: "boolean",
+            label: "Playback speed shortcuts",
+            description: "Enable keyboard shortcuts to adjust video playback speed (0.25x–2x) and reset to 1x.",
+            default: true
+        },
+        speedDownKey: {
+            type: "keybind",
+            label: "Speed down hotkey",
+            description: "Decrease video playback speed by one step.",
+            default: "Shift+Comma"
+        },
+        speedUpKey: {
+            type: "keybind",
+            label: "Speed up hotkey",
+            description: "Increase video playback speed by one step.",
+            default: "Shift+Period"
+        },
+        speedResetKey: {
+            type: "keybind",
+            label: "Reset speed hotkey",
+            description: "Reset video playback speed to 1x.",
+            default: "Digit0"
+        },
+        rememberPlaybackSpeed: {
+            type: "boolean",
+            label: "Remember playback speed",
+            description: "Keep your chosen playback speed across clips and restarts.",
+            default: true
+        },
+        frameStepping: {
+            type: "boolean",
+            label: "Frame-by-frame stepping",
+            description: "Step backward or forward one frame while a video is paused.",
+            default: true
+        },
+        frameBackKey: {
+            type: "keybind",
+            label: "Step back 1 frame hotkey",
+            description: "Move backward one frame while paused.",
+            default: "Comma"
+        },
+        frameForwardKey: {
+            type: "keybind",
+            label: "Step forward 1 frame hotkey",
+            description: "Move forward one frame while paused.",
+            default: "Period"
+        },
+        frameStepFps: {
+            type: "select",
+            label: "Frame step rate",
+            description: "Frame duration used when stepping frames while paused.",
+            default: "60",
+            choices: [
+                { value: "30", label: "30 fps" },
+                { value: "60", label: "60 fps" },
+                { value: "120", label: "120 fps" },
+                { value: "144", label: "144 fps" }
+            ]
+        },
+        frameScreenshotShortcut: {
+            type: "boolean",
+            label: "Quick frame screenshot",
+            description: "Copy the current video frame to your clipboard as a PNG with a hotkey.",
+            default: true
+        },
+        frameScreenshotKey: {
+            type: "keybind",
+            label: "Copy frame screenshot hotkey",
+            description: "Hotkey to copy the current video frame as a PNG.",
+            default: "Shift+KeyS"
+        },
+        copyFileKey: {
+            type: "keybind",
+            label: "Copy video file hotkey",
+            description: "Hotkey to copy the active video file to your clipboard.",
+            default: "Shift+KeyC"
         },
         shareDropdownActions: {
             type: "boolean",
@@ -553,6 +714,19 @@ export default definePlugin({
         const enableZoom = options.enableZoom;
         const windowFullscreen = options.windowFullscreen;
         const clickOutsideToExit = options.clickOutsideToExit;
+        const playbackSpeedShortcuts = options.playbackSpeedShortcuts;
+        const speedDownKey = options.speedDownKey;
+        const speedUpKey = options.speedUpKey;
+        const speedResetKey = options.speedResetKey;
+        const rememberPlaybackSpeed = options.rememberPlaybackSpeed;
+        const frameStepping = options.frameStepping;
+        const frameBackKey = options.frameBackKey;
+        const frameForwardKey = options.frameForwardKey;
+        const frameStepFps = Number(options.frameStepFps) || 60;
+        const frameScreenshotShortcut = options.frameScreenshotShortcut;
+        const frameScreenshotKey = options.frameScreenshotKey;
+        const copyFileKey = options.copyFileKey;
+        rememberedSpeed = rememberPlaybackSpeed ? readSavedSpeed() : 1;
 
         if (document.head) {
             injectStyle();
@@ -825,46 +999,134 @@ export default definePlugin({
             };
         }
 
-        keyDownHandler = (event: KeyboardEvent): void => {
-            if (event.key !== "Escape") return;
+        if (rememberPlaybackSpeed) {
+            videoMediaHandler = (event: Event): void => {
+                const target = event.target;
+                if (!(target instanceof HTMLVideoElement)) return;
+                const player = getVisibleMedalPlayer();
+                if (!player || player.video !== target) return;
+                if (rememberedSpeed !== 1 && Math.abs(target.playbackRate - rememberedSpeed) > 0.01) {
+                    target.playbackRate = rememberedSpeed;
+                }
+            };
+            document.addEventListener("loadedmetadata", videoMediaHandler, true);
+            document.addEventListener("play", videoMediaHandler, true);
+        }
 
-            if (enableZoom && scale > 1) {
-                event.preventDefault();
-                event.stopImmediatePropagation();
-                resetZoom(true, true);
+        keyDownHandler = (event: KeyboardEvent): void => {
+            if (hasBlockingOverlay()) return;
+
+            if (event.key === "Escape") {
+                if (enableZoom && scale > 1) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    resetZoom(true, true);
+                    return;
+                }
+
+                if (windowFullscreen) {
+                    const fsRoot = document.querySelector<HTMLElement>(`[${WINDOW_FS_ATTR}="true"]`);
+                    if (fsRoot) {
+                        if (openedFromLibrary) {
+                            setWindowFullscreen(fsRoot, false, false, false);
+                        } else {
+                            event.preventDefault();
+                            event.stopImmediatePropagation();
+                            setWindowFullscreen(fsRoot, false, false, false);
+                        }
+                        return;
+                    }
+                }
+
+                // If viewing a video clip with no open dropdown/input, ensure Escape returns to the library
+                if (event.isTrusted && isViewingVideo() && !document.fullscreenElement) {
+                    if (!isTypingTarget(event.target)) {
+                        event.preventDefault();
+                        event.stopImmediatePropagation();
+                        const closeBtn = findClipCloseButton();
+                        if (closeBtn) closeBtn.click();
+                        else navigateToLibrary();
+                    }
+                }
                 return;
             }
 
-            if (windowFullscreen) {
-                const fsRoot = document.querySelector<HTMLElement>(`[${WINDOW_FS_ATTR}="true"]`);
-                if (fsRoot) {
-                    if (openedFromLibrary) {
-                        setWindowFullscreen(fsRoot, false, false, false);
-                    } else {
-                        event.preventDefault();
-                        event.stopImmediatePropagation();
-                        setWindowFullscreen(fsRoot, false, false, false);
+            if (!event.isTrusted) return;
+            if (isTypingTarget(event.target)) return;
+            if (!isViewingVideo()) return;
+
+            const player = getVisibleMedalPlayer();
+            if (!player) return;
+
+            // Playback speed shortcuts
+            if (playbackSpeedShortcuts) {
+                const isSlower = matchesKeybind(event, speedDownKey);
+                const isFaster = matchesKeybind(event, speedUpKey);
+                const isReset = matchesKeybind(event, speedResetKey);
+                if (isSlower || isFaster || isReset) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    const current = player.video.playbackRate || 1;
+                    let next = 1;
+                    if (isSlower) {
+                        const lower = [...SPEED_STEPS].reverse().find(step => step < current - 0.01);
+                        next = lower ?? SPEED_STEPS[0];
+                    } else if (isFaster) {
+                        const higher = SPEED_STEPS.find(step => step > current + 0.01);
+                        next = higher ?? SPEED_STEPS[SPEED_STEPS.length - 1] ?? 2;
                     }
+                    player.video.playbackRate = next;
+                    if (rememberPlaybackSpeed) {
+                        rememberedSpeed = next;
+                        writeSavedSpeed(next);
+                    }
+                    flashStatusBadge(player.root, formatSpeed(next), `Playback speed: ${formatSpeed(next)}`);
                     return;
                 }
             }
 
-            // If viewing a video clip with no open dropdown/input, ensure Escape returns to the library
-            if (event.isTrusted && isViewingVideo() && !document.fullscreenElement) {
-                const activeEl = document.activeElement;
-                const isInput =
-                    activeEl instanceof HTMLInputElement ||
-                    activeEl instanceof HTMLTextAreaElement ||
-                    (activeEl instanceof HTMLElement && activeEl.isContentEditable);
-                const hasOverlay =
-                    document.querySelector('[role="menu"], [role="listbox"], #mepluh-changelog-modal') !== null;
-                if (!isInput && !hasOverlay) {
+            // Frame-by-frame stepping while paused
+            if (frameStepping) {
+                const isBack = matchesKeybind(event, frameBackKey);
+                const isForward = matchesKeybind(event, frameForwardKey);
+                if (isBack || isForward) {
+                    if (!player.video.paused) return;
                     event.preventDefault();
                     event.stopImmediatePropagation();
-                    const closeBtn = findClipCloseButton();
-                    if (closeBtn) closeBtn.click();
-                    else navigateToLibrary();
+                    const delta = (isForward ? 1 : -1) / frameStepFps;
+                    const duration = Number.isFinite(player.video.duration) ? player.video.duration : Number.MAX_SAFE_INTEGER;
+                    player.video.currentTime = Math.min(Math.max(0, player.video.currentTime + delta), duration);
+                    flashStatusBadge(player.root, delta > 0 ? "+1 frame" : "-1 frame");
+                    return;
                 }
+            }
+
+            // Quick frame screenshot
+            if (frameScreenshotShortcut && matchesKeybind(event, frameScreenshotKey)) {
+                if (event.repeat) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                void copyCurrentVideoFrame(player).catch(error => {
+                    console.error("[VideoFixes] Failed to copy video frame:", error);
+                });
+                return;
+            }
+
+            // Copy video file shortcut
+            if (matchesKeybind(event, copyFileKey)) {
+                if (event.repeat) return;
+                const filePath = getActiveVideoFilePath();
+                if (!filePath) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                void MepluhNative.clips
+                    .copyFile(filePath)
+                    .then(ok => {
+                        if (ok) flashStatusBadge(player.root, "File copied!");
+                    })
+                    .catch(error => {
+                        console.error("[VideoFixes] Failed to copy video file:", error);
+                    });
             }
         };
 
@@ -918,6 +1180,11 @@ export default definePlugin({
         resetZoom(false, false);
 
         if (fullscreenChangeHandler) document.removeEventListener("fullscreenchange", fullscreenChangeHandler, true);
+        if (videoMediaHandler) {
+            document.removeEventListener("loadedmetadata", videoMediaHandler, true);
+            document.removeEventListener("play", videoMediaHandler, true);
+            videoMediaHandler = undefined;
+        }
         if (pointerDownHandler) window.removeEventListener("pointerdown", pointerDownHandler, true);
         if (pointerUpHandler) window.removeEventListener("pointerup", pointerUpHandler, true);
         if (clickHandler) window.removeEventListener("click", clickHandler, true);

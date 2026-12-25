@@ -1,7 +1,7 @@
 import type { OptionsSchema, OptionValue, ResolvedOptions } from "./options";
 import type { PluginDefinition } from "./plugin";
 import type { PluginSettings, SettingsSnapshot } from "./settings";
-import { DEFAULT_THEME_SETTINGS, type ThemeSettings } from "./themes";
+import { DEFAULT_THEME_SETTINGS, normalizeHexColor, type ThemeSettings } from "./themes";
 
 const resolveOptions = <TSchema extends OptionsSchema>(
     schema: TSchema | undefined,
@@ -22,10 +22,14 @@ export const resolvePluginSettings = (plugin: PluginDefinition, stored: Partial<
 
 const strings = (value: unknown): readonly string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 
-export const resolveThemeSettings = (stored: Partial<ThemeSettings> | undefined): ThemeSettings => ({
-    enabled: [...new Set(strings(stored?.enabled ?? DEFAULT_THEME_SETTINGS.enabled))],
-    links: [...new Set(strings(stored?.links ?? DEFAULT_THEME_SETTINGS.links).map(link => link.trim()).filter(Boolean))]
-});
+export const resolveThemeSettings = (stored: Partial<ThemeSettings> | undefined): ThemeSettings => {
+    const accentColor = normalizeHexColor(stored?.accentColor);
+    return {
+        enabled: [...new Set(strings(stored?.enabled ?? DEFAULT_THEME_SETTINGS.enabled))],
+        links: [...new Set(strings(stored?.links ?? DEFAULT_THEME_SETTINGS.links).map(link => link.trim()).filter(Boolean))],
+        ...(accentColor ? { accentColor } : {})
+    };
+};
 
 const PLUGIN_ALIASES: Readonly<Record<string, string>> = {
     ScreenshotFixes: "ScreenshotZoom",

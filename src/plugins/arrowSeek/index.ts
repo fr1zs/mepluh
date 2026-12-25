@@ -1,3 +1,4 @@
+import { matchesKeybind } from "@shared/keybinds";
 import { definePlugin } from "@shared/plugin";
 
 const USER_INTENT_MS = 350;
@@ -17,6 +18,30 @@ const isCaptionOrDescriptionBox = (el: HTMLElement): boolean => {
     }
     const hint = `${el.id} ${el.name} ${el.placeholder} ${el.getAttribute("aria-label") ?? ""}`.toLowerCase();
     return hint.includes("caption") || hint.includes("description") || hint.includes("title");
+};
+
+const ARROW_CODES = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
+
+const hasBlockingOverlay = (): boolean => {
+    if (document.documentElement?.dataset.mepluhKeybindRecording === "true") return true;
+    if (document.querySelector('[role="menu"], [role="listbox"], #mepluh-changelog-modal') !== null) return true;
+    return Array.from(document.querySelectorAll('[role="dialog"]')).some(
+        el =>
+            el.id !== "clip-preview-modal-new" &&
+            el.getAttribute("data-testid") !== "preview-modal" &&
+            el.querySelector('#clip-preview-modal-new, [data-testid="preview-modal"]') === null
+    );
+};
+
+const isAnyTextInput = (target: EventTarget | null): boolean => {
+    const check = (el: Element | null): boolean => {
+        if (!el) return false;
+        if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+        if (el instanceof HTMLInputElement && TEXT_INPUT_TYPES.has(el.type)) return true;
+        if (el instanceof HTMLElement && el.isContentEditable) return true;
+        return el.closest('[contenteditable="true"], [role="textbox"], [data-testid="preview-modal-caption-input"]') !== null;
+    };
+    return check(target instanceof Element ? target : null) || check(document.activeElement);
 };
 
 // A text field only counts as "typing" once it has content, because Medal auto-focuses an empty caption/description box.
@@ -187,13 +212,19 @@ const buildFooterHint = (container: HTMLElement, step: number, showClipPart: boo
 };
 
 const syncFooterHints = (step: number, swapArrows: boolean): void => {
-    if (!document.documentElement || isUpdatingHints) return;
+    if (!document.documentElement || document.hidden || isUpdatingHints) return;
     isUpdatingHints = true;
     try {
+        const previewModal = document.querySelector<HTMLElement>('#clip-preview-modal-new, [data-testid="preview-modal"]');
+        const existingContainers = Array.from(document.querySelectorAll<HTMLElement>(`[${CUSTOM_HINT_ATTR}]`));
+        if (!previewModal && existingContainers.length === 0) {
+            return;
+        }
+
         const showClipPart = !isViewingScreenshot();
         const desiredMode = `${showClipPart ? "clip" : "media"}:${step}:${swapArrows ? "swapped" : "default"}`;
 
-        for (const container of Array.from(document.querySelectorAll<HTMLElement>(`[${CUSTOM_HINT_ATTR}]`))) {
+        for (const container of existingContainers) {
             if (!container.isConnected) {
                 originalContainers.delete(container);
                 continue;
@@ -203,11 +234,11 @@ const syncFooterHints = (step: number, swapArrows: boolean): void => {
             }
         }
 
-        if (!(document.body ?? document.documentElement).textContent?.includes(HINT_PHRASE)) {
+        if (!previewModal || !(previewModal.textContent ?? "").includes(HINT_PHRASE)) {
             return;
         }
 
-        const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
+        const walker = document.createTreeWalker(previewModal, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
             if (!node.nodeValue || !node.nodeValue.includes(HINT_PHRASE)) continue;
             const container = findFooterContainer(node);
@@ -264,14 +295,42 @@ export default definePlugin({
         swapArrows: {
             type: "boolean",
             label: "Flip Up/Down and Left/Right arrows",
-            description: "Use Left/Right to switch between media and Up/Down to seek in videos.",
+            description: "Quickly swap Left/Right and Up/Down when using the default arrow keys.",
             default: false
+        },
+        seekBackKey: {
+            type: "keybind",
+            label: "Seek backward hotkey",
+            description: "Skip backward in videos.",
+            default: "ArrowLeft"
+        },
+        seekForwardKey: {
+            type: "keybind",
+            label: "Seek forward hotkey",
+            description: "Skip forward in videos.",
+            default: "ArrowRight"
+        },
+        prevMediaKey: {
+            type: "keybind",
+            label: "Previous media hotkey",
+            description: "Switch to the previous clip or screenshot.",
+            default: "ArrowUp"
+        },
+        nextMediaKey: {
+            type: "keybind",
+            label: "Next media hotkey",
+            description: "Switch to the next clip or screenshot.",
+            default: "ArrowDown"
         }
     },
     start({ options }) {
         const parsed = Number.parseFloat(options.seconds);
         const step = Number.isFinite(parsed) && parsed > 0 ? parsed : 5;
         const swapArrows = options.swapArrows;
+        const seekBackKey = swapArrows && options.seekBackKey === "ArrowLeft" ? "ArrowDown" : options.seekBackKey;
+        const seekForwardKey = swapArrows && options.seekForwardKey === "ArrowRight" ? "ArrowUp" : options.seekForwardKey;
+        const prevMediaKey = swapArrows && options.prevMediaKey === "ArrowUp" ? "ArrowLeft" : options.prevMediaKey;
+        const nextMediaKey = swapArrows && options.nextMediaKey === "ArrowDown" ? "ArrowRight" : options.nextMediaKey;
         let lastUserIntent = 0;
         let clickedTarget: EventTarget | null = null;
 
@@ -316,34 +375,34 @@ export default definePlugin({
 
         keyHandler = event => {
             if (isDispatchingSyntheticNav) return;
+            if (hasBlockingOverlay()) return;
 
-            const isHorizontal = event.key === "ArrowLeft" || event.key === "ArrowRight";
-            const isVertical = event.key === "ArrowUp" || event.key === "ArrowDown";
-            if (!isHorizontal && !isVertical) return;
-            if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-            if (isTyping(event.target)) return;
+            const isPlainArrow =
+                ARROW_CODES.has(event.code) && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey;
+            if (isPlainArrow ? isTyping(event.target) : isAnyTextInput(event.target)) return;
 
-            const isNavKey = swapArrows ? isHorizontal : isVertical;
-
-            if (isNavKey) {
+            const isPrevMedia = matchesKeybind(event, prevMediaKey);
+            const isNextMedia = matchesKeybind(event, nextMediaKey);
+            if (isPrevMedia || isNextMedia) {
                 if (!isInMediaViewer()) return;
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 if (isEmptyTextField(event.target)) event.target.blur();
-                const isPrev = swapArrows ? event.key === "ArrowLeft" : event.key === "ArrowUp";
-                triggerNativeMediaNavigation(isPrev ? "prev" : "next");
+                triggerNativeMediaNavigation(isPrevMedia ? "prev" : "next");
                 return;
             }
 
-            // Seek keys (Left/Right by default, Up/Down when flipped).
+            const isSeekBack = matchesKeybind(event, seekBackKey);
+            const isSeekForward = matchesKeybind(event, seekForwardKey);
+            if (!isSeekBack && !isSeekForward) return;
+
             const video = findVideo();
             if (video) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 if (isEmptyTextField(event.target)) event.target.blur();
 
-                const isForward = swapArrows ? event.key === "ArrowUp" : event.key === "ArrowRight";
-                const delta = isForward ? step : -step;
+                const delta = isSeekForward ? step : -step;
                 const max = Number.isFinite(video.duration) ? video.duration : Infinity;
                 video.currentTime = Math.min(Math.max(video.currentTime + delta, 0), max);
                 return;
@@ -363,7 +422,12 @@ export default definePlugin({
         window.addEventListener("keydown", keyHandler, true);
 
         blurIfAutofocused(document.activeElement);
-        blurPollTimer = window.setInterval(() => blurIfAutofocused(document.activeElement), 250);
+        blurPollTimer = window.setInterval(() => {
+            if (document.hidden) return;
+            const active = document.activeElement;
+            if (!active || active === document.body || active === document.documentElement) return;
+            blurIfAutofocused(active);
+        }, 250);
         blurStopTimer = window.setTimeout(() => {
             blurStopTimer = undefined;
             if (blurPollTimer !== undefined) {
@@ -372,10 +436,12 @@ export default definePlugin({
             }
         }, 4000);
 
-        hintObserver = new MutationObserver(() => {
+        hintObserver = new MutationObserver(mutations => {
+            if (document.hidden) return;
+            if (!mutations.some(m => m.addedNodes.length > 0 || m.removedNodes.length > 0)) return;
             scheduleFooterHints(step, swapArrows);
         });
-        hintObserver.observe(document, { childList: true, subtree: true });
+        hintObserver.observe(document.body ?? document.documentElement ?? document, { childList: true, subtree: true });
         syncFooterHints(step, swapArrows);
         console.info(`[ArrowSeek] footer hint rewrite is active (${BUILD_MARKER}, ${step}s, swap=${swapArrows})`);
     },

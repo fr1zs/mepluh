@@ -15,9 +15,18 @@ export interface ThemeMeta {
 export interface ThemeSettings {
     readonly enabled: readonly string[];
     readonly links: readonly string[];
+    readonly accentColor?: string;
 }
 
 export const DEFAULT_THEME_SETTINGS: ThemeSettings = { enabled: [], links: [] };
+
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+export const normalizeHexColor = (value: unknown): string | undefined => {
+    if (typeof value !== "string") return undefined;
+    const trimmed = value.trim();
+    return HEX_COLOR.test(trimmed) ? trimmed.toLowerCase() : undefined;
+};
 
 export const THEME_EXTENSION = ".css";
 

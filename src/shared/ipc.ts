@@ -7,6 +7,8 @@ export const IpcChannel = {
     NativePlugins: "mepluh:native-plugins",
     SettingsGet: "mepluh:settings:get",
     SettingsSet: "mepluh:settings:set",
+    SettingsExport: "mepluh:settings:export",
+    SettingsImport: "mepluh:settings:import",
     Relaunch: "mepluh:relaunch",
     UpdateMepluh: "mepluh:update-mepluh",
     UpdateCheck: "mepluh:update-check",
@@ -100,6 +102,8 @@ export interface MepluhNative {
     readonly settings: {
         get(): SettingsSnapshot;
         set(plugin: string, settings: PluginSettings): Promise<void>;
+        exportBackup(localState?: Readonly<Record<string, string>>): Promise<boolean>;
+        importBackup(): Promise<{ readonly imported: boolean; readonly localStorage?: Readonly<Record<string, string>> }>;
     };
     relaunch(): Promise<void>;
     updateMepluh(install?: boolean): Promise<UpdateResult>;

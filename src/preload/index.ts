@@ -37,7 +37,13 @@ const native: MepluhNative = {
     nativePlugins: ipcRenderer.sendSync(IpcChannel.NativePlugins) as readonly string[],
     settings: {
         get: () => ipcRenderer.sendSync(IpcChannel.SettingsGet) as SettingsSnapshot,
-        set: (plugin, settings) => ipcRenderer.invoke(IpcChannel.SettingsSet, plugin, settings) as Promise<void>
+        set: (plugin, settings) => ipcRenderer.invoke(IpcChannel.SettingsSet, plugin, settings) as Promise<void>,
+        exportBackup: localState => ipcRenderer.invoke(IpcChannel.SettingsExport, localState) as Promise<boolean>,
+        importBackup: () =>
+            ipcRenderer.invoke(IpcChannel.SettingsImport) as Promise<{
+                readonly imported: boolean;
+                readonly localStorage?: Readonly<Record<string, string>>;
+            }>
     },
     relaunch: () => ipcRenderer.invoke(IpcChannel.Relaunch) as Promise<void>,
     updateMepluh: (install = false) => ipcRenderer.invoke(IpcChannel.UpdateMepluh, install) as Promise<UpdateResult>,

@@ -29,9 +29,11 @@ interface DetectedSettings {
 type UiState = "configured" | "unconfigured";
 
 let rafId: number | undefined;
-let intervalId: number | undefined;
 let uiObserver: MutationObserver | undefined;
+let sectionObserver: MutationObserver | undefined;
+let observedSection: HTMLElement | null = null;
 let settingsEventHandler: ((event: Event) => void) | undefined;
+let visibilityHandler: (() => void) | undefined;
 let lastStoreScanAt = 0;
 let currentState: UiState = "unconfigured";
 let latestAutoSettings: DetectedSettings | null = null;
@@ -201,8 +203,12 @@ const getSettingStates = (): DetectedSettings | null => {
         return domSettings;
     }
 
+    if (latestAutoSettings !== null || readSavedConfigured()) {
+        return latestAutoSettings;
+    }
+
     const now = Date.now();
-    if (latestAutoSettings === null || now - lastStoreScanAt >= 2000) {
+    if (now - lastStoreScanAt >= 2000) {
         lastStoreScanAt = now;
         const storeSettings = scanGlobalStoresForSettings();
         if (storeSettings) {
@@ -287,10 +293,29 @@ const ensureBoxStructure = (box: HTMLDivElement): { body: HTMLDivElement; toggle
     return { body, toggleRow, checkbox };
 };
 
+const syncSectionObserver = (section: HTMLElement | null): void => {
+    if (section === observedSection) return;
+    sectionObserver?.disconnect();
+    sectionObserver = undefined;
+    observedSection = section;
+    if (!section) return;
+    sectionObserver = new MutationObserver(scheduleUiSync);
+    sectionObserver.observe(section, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["aria-checked", "value", "data-state"]
+    });
+};
+
 const runUiSync = (): void => {
     rafId = undefined;
+    if (document.hidden) return;
 
     try {
+        const section = document.getElementById("screen-recording-section");
+        syncSectionObserver(section);
+
         const settings = getSettingStates();
         const state = resolveUiState(settings);
         const hidden = readHideBanner();
@@ -330,34 +355,36 @@ const runUiSync = (): void => {
             }
         }
 
-        const navItems = document.querySelectorAll("div.cursor-pointer.rounded-lg.px-4.py-1\\.5");
-        for (const el of navItems) {
-            const label = Array.from(el.childNodes)
-                .filter(node => node.nodeType === Node.TEXT_NODE)
-                .map(node => node.textContent ?? "")
-                .join("")
-                .trim();
+        const settingsContainer = document.querySelector('[data-testid="settings-page-container"]');
+        if (settingsContainer) {
+            const navItems = settingsContainer.querySelectorAll("div.cursor-pointer.rounded-lg.px-4.py-1\\.5");
+            for (const el of navItems) {
+                const label = Array.from(el.childNodes)
+                    .filter(node => node.nodeType === Node.TEXT_NODE)
+                    .map(node => node.textContent ?? "")
+                    .join("")
+                    .trim();
 
-            if (label === "Screen Recording") {
-                let badge = el.querySelector(`#${CONFIGURE_ID}`) as HTMLElement | null;
-                if (!badge) {
-                    badge = document.createElement("span");
-                    badge.id = CONFIGURE_ID;
-                    badge.className = "ml-auto inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 font-semibold leading-none";
-                    badge.style.fontSize = "11px";
-                    el.appendChild(badge);
-                }
-                badge.style.display = hideSidebarBanner ? "none" : "inline-flex";
-                if (!hideSidebarBanner) {
-                    applyStyle(badge, activeStyle);
-                    if (badge.textContent !== badgeText) {
-                        badge.textContent = badgeText;
+                if (label === "Screen Recording") {
+                    let badge = el.querySelector(`#${CONFIGURE_ID}`) as HTMLElement | null;
+                    if (!badge) {
+                        badge = document.createElement("span");
+                        badge.id = CONFIGURE_ID;
+                        badge.className = "ml-auto inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 font-semibold leading-none";
+                        badge.style.fontSize = "11px";
+                        el.appendChild(badge);
+                    }
+                    badge.style.display = hideSidebarBanner ? "none" : "inline-flex";
+                    if (!hideSidebarBanner) {
+                        applyStyle(badge, activeStyle);
+                        if (badge.textContent !== badgeText) {
+                            badge.textContent = badgeText;
+                        }
                     }
                 }
             }
         }
 
-        const section = document.getElementById("screen-recording-section");
         if (section && section.parentElement) {
             const parent = section.parentElement;
             let box = document.getElementById(WARNING_ID) as HTMLDivElement | null;
@@ -391,7 +418,7 @@ const runUiSync = (): void => {
 };
 
 const scheduleUiSync = (): void => {
-    if (rafId !== undefined) return;
+    if (document.hidden || rafId !== undefined) return;
     rafId = requestAnimationFrame(runUiSync);
 };
 
@@ -399,12 +426,18 @@ const startUiWatcher = (): void => {
     scheduleUiSync();
     const target = document.getElementById("root") ?? document.body ?? document.documentElement;
     if (target) {
-        uiObserver = new MutationObserver(scheduleUiSync);
+        uiObserver = new MutationObserver(mutations => {
+            if (document.hidden) return;
+            for (const mutation of mutations) {
+                if (mutation.addedNodes.length > 0 || mutation.removedNodes.length > 0) {
+                    scheduleUiSync();
+                    return;
+                }
+            }
+        });
         uiObserver.observe(target, {
             childList: true,
-            subtree: true,
-            attributes: true,
-            attributeFilter: ["aria-checked", "value", "data-state"]
+            subtree: true
         });
     }
 
@@ -425,7 +458,11 @@ const startUiWatcher = (): void => {
         }
     };
     window.addEventListener(SETTINGS_EVENT_NAME, settingsEventHandler);
-    intervalId = window.setInterval(scheduleUiSync, 2000);
+
+    visibilityHandler = () => {
+        if (!document.hidden) scheduleUiSync();
+    };
+    document.addEventListener("visibilitychange", visibilityHandler);
 };
 
 const stopUiWatcher = (): void => {
@@ -433,15 +470,18 @@ const stopUiWatcher = (): void => {
         cancelAnimationFrame(rafId);
         rafId = undefined;
     }
-    if (intervalId !== undefined) {
-        window.clearInterval(intervalId);
-        intervalId = undefined;
-    }
     uiObserver?.disconnect();
     uiObserver = undefined;
+    sectionObserver?.disconnect();
+    sectionObserver = undefined;
+    observedSection = null;
     if (settingsEventHandler) {
         window.removeEventListener(SETTINGS_EVENT_NAME, settingsEventHandler);
         settingsEventHandler = undefined;
+    }
+    if (visibilityHandler) {
+        document.removeEventListener("visibilitychange", visibilityHandler);
+        visibilityHandler = undefined;
     }
     document.getElementById(CONFIGURE_ID)?.remove();
     document.getElementById(WARNING_ID)?.remove();

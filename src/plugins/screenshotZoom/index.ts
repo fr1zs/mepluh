@@ -1,3 +1,4 @@
+import { matchesKeybind } from "@shared/keybinds";
 import { definePlugin } from "@shared/plugin";
 import { createShareDropdownController, type ShareDropdownController } from "../shareActions";
 
@@ -243,6 +244,27 @@ const injectStyle = (): void => {
 
 const removeStyle = (): void => {
     document.getElementById(STYLE_ID)?.remove();
+};
+
+const hasBlockingOverlay = (): boolean => {
+    if (document.documentElement?.dataset.mepluhKeybindRecording === "true") return true;
+    if (document.querySelector('[role="menu"], [role="listbox"], #mepluh-changelog-modal') !== null) return true;
+    return Array.from(document.querySelectorAll('[role="dialog"]')).some(
+        el =>
+            el.id !== "clip-preview-modal-new" &&
+            el.getAttribute("data-testid") !== "preview-modal" &&
+            el.querySelector('#clip-preview-modal-new, [data-testid="preview-modal"]') === null
+    );
+};
+
+const isTypingTarget = (target: EventTarget | null): boolean => {
+    const check = (el: Element | null): boolean => {
+        if (!el) return false;
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+        if (el instanceof HTMLElement && el.isContentEditable) return true;
+        return el.closest('[contenteditable="true"], [role="textbox"], [data-testid="preview-modal-caption-input"]') !== null;
+    };
+    return check(target instanceof Element ? target : null) || check(document.activeElement);
 };
 
 const getActiveScreenshot = (): ScreenshotTarget | null => {
@@ -609,11 +631,25 @@ export default definePlugin({
             label: "Copy in share dropdown",
             description: "Adds Copy to the share dropdown (default from the start) and lets Create Link be set as default.",
             default: true
+        },
+        copyScreenshotKey: {
+            type: "keybind",
+            label: "Copy screenshot hotkey",
+            description: "Hotkey to copy the active screenshot to your clipboard.",
+            default: "Shift+KeyC"
+        },
+        fullscreenKey: {
+            type: "keybind",
+            label: "Toggle fullscreen hotkey",
+            description: "Hotkey to toggle fullscreen while viewing a screenshot.",
+            default: "KeyF"
         }
     },
     start({ options }) {
         const parsed = Number.parseFloat(options.clickZoom);
         const clickZoomLevel = Number.isFinite(parsed) && parsed > 1 ? Math.min(MAX_ZOOM, parsed) : 2.5;
+        const copyScreenshotKey = options.copyScreenshotKey;
+        const fullscreenKey = options.fullscreenKey;
         currentOptions = {
             enableZoom: options.enableZoom,
             windowFullscreen: options.windowFullscreen,
@@ -845,37 +881,54 @@ export default definePlugin({
         };
 
         keyDownHandler = (event: KeyboardEvent): void => {
-            if (event.key !== "Escape") return;
+            if (hasBlockingOverlay()) return;
 
-            if (scale > 1) {
-                event.preventDefault();
-                event.stopImmediatePropagation();
-                resetZoom(true, true);
-                return;
-            }
-
-            const fsContainer = document.querySelector<HTMLElement>(`[${WINDOW_FS_ATTR}="true"]`);
-            if (fsContainer) {
-                event.preventDefault();
-                event.stopImmediatePropagation();
-                setWindowFullscreen(fsContainer, false);
-                return;
-            }
-
-            // If viewing a screenshot with no open dropdown/input, ensure Escape returns to the library
-            if (event.isTrusted && getActiveScreenshot() !== null && !document.fullscreenElement) {
-                const activeEl = document.activeElement;
-                const isInput =
-                    activeEl instanceof HTMLInputElement ||
-                    activeEl instanceof HTMLTextAreaElement ||
-                    (activeEl instanceof HTMLElement && activeEl.isContentEditable);
-                const hasOverlay =
-                    document.querySelector('[role="menu"], [role="listbox"], #mepluh-changelog-modal') !== null;
-                if (!isInput && !hasOverlay) {
+            if (event.key === "Escape") {
+                if (scale > 1) {
                     event.preventDefault();
                     event.stopImmediatePropagation();
-                    exitScreenshotToLibrary();
+                    resetZoom(true, true);
+                    return;
                 }
+
+                const fsContainer = document.querySelector<HTMLElement>(`[${WINDOW_FS_ATTR}="true"]`);
+                if (fsContainer) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    setWindowFullscreen(fsContainer, false);
+                    return;
+                }
+
+                // If viewing a screenshot with no open dropdown/input, ensure Escape returns to the library
+                if (event.isTrusted && getActiveScreenshot() !== null && !document.fullscreenElement) {
+                    if (!isTypingTarget(event.target)) {
+                        event.preventDefault();
+                        event.stopImmediatePropagation();
+                        exitScreenshotToLibrary();
+                    }
+                }
+                return;
+            }
+
+            if (!event.isTrusted) return;
+            if (isTypingTarget(event.target)) return;
+
+            const active = getActiveScreenshot();
+            if (!active) return;
+
+            if (matchesKeybind(event, fullscreenKey)) {
+                if (event.repeat) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                toggleFullscreen(active.container);
+                return;
+            }
+
+            if (matchesKeybind(event, copyScreenshotKey)) {
+                if (event.repeat) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                void copyScreenshotToClipboard(active.img);
             }
         };
 

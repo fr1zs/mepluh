@@ -33,6 +33,11 @@ export class SettingsStore {
         this.persist();
     }
 
+    public replaceAll(snapshot: Partial<SettingsSnapshot>): void {
+        this.snapshot = resolveSnapshot(this.plugins, snapshot);
+        this.persist();
+    }
+
     private read(): Partial<SettingsSnapshot> | undefined {
         try {
             return JSON.parse(readFileSync(this.file, "utf8")) as Partial<SettingsSnapshot>;

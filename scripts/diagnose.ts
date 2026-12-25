@@ -1,4 +1,4 @@
-// Checks every Medal chunk/export and plugin patch against the Medal build you have installed.
+// Checks every Medal chunk/export (including semantic definition checks) and plugin patch against the installed Medal build.
 // Usage: bun run diagnose [--medal <Medal root>] [--asar <path to a Medal app asar>]
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -48,25 +48,98 @@ const parseExports = (source: string): ExportInfo[] => {
     return infos;
 };
 
-const snippet = (source: string, local: string): string => {
+const findDefinition = (source: string, local: string, maxLen = 420): string | null => {
     const escaped = local.replace(/[$]/g, "\\$");
-    const match = new RegExp(`(?:function\\s*\\*?\\s*${escaped}\\s*\\(|(?:const|let|var)\\s+${escaped}\\s*=|class\\s+${escaped}\\b)`).exec(source);
-    if (!match) return "(definition not found)";
-    return source
-        .slice(match.index, match.index + 260)
-        .replace(/\s+/g, " ")
-        .trim();
+    const patterns = [
+        new RegExp(`(?:^|[;},\\s])(?:async\\s+)?function\\s*\\*?\\s*${escaped}\\s*\\(`),
+        new RegExp(`(?:const|let|var)\\s+${escaped}\\s*=`),
+        new RegExp(`[,;]\\s*${escaped}\\s*=`),
+        new RegExp(`(?:^|[;},\\s])class\\s+${escaped}\\s*(?:extends\\s|\\{)`)
+    ];
+    for (const pattern of patterns) {
+        const match = pattern.exec(source);
+        if (match) {
+            return source
+                .slice(match.index, match.index + maxLen)
+                .replace(/\s+/g, " ")
+                .trim();
+        }
+    }
+    return null;
+};
+
+const snippet = (source: string, local: string): string => findDefinition(source, local, 240) ?? "(definition not found)";
+
+// Semantic fingerprints for each mapped export so silent export-letter shifts are caught immediately.
+const EXPECTATIONS: Readonly<Record<string, RegExp>> = {
+    React: /t\.exports\s*=|createElement|useState/,
+    runtime: /t\.exports\s*=|jsx/,
+    toast: /toastOptions|customIcon|variant/,
+    changeGame: /category_id/,
+    Page: /max-w-5xl|flex-col/,
+    Section: /bg-second-layer|header/,
+    SectionTitle: /font-bold|text-foreground-0/,
+    Label: /useContext|font-medium/,
+    Description: /text-foreground-300/,
+    Handler: /shrink-0|typeof\s+\w+\s*==\s*["']function["']/,
+    ErrorText: /text-danger-500/,
+    Header: /max-w-sm|text-center/,
+    Row: /stackOnMobile|useId/,
+    SubSection: /rounded-lg\s+border|title/,
+    Switch: /onCheckedChange|aria-label/,
+    Textarea: /data-slot["']?\s*:\s*["']textarea["']/,
+    Button: /handleTrackEvent|nativeButton|data-slot["']?\s*:\s*["']button["']/,
+    Notice: /bg-neutral-900|text-foreground-300/,
+    Icon: /basePath|standard-icon|shape/,
+    Badge: /defaultTagName["']?\s*:\s*["']span["']|badge/,
+    Separator: /data-slot["']?\s*:\s*["']separator["']/,
+    EmptyState: /subtext|compact/,
+    Skeleton: /animate-pulse/,
+    InputGroup: /data-slot["']?\s*:\s*["']input-group["']/,
+    InputGroupInput: /data-slot["']?\s*:\s*["']input-group-input["']/,
+    InputGroupAddon: /data-slot["']?\s*:\s*["']input-group-addon["']/,
+    Select: /data-slot["']?\s*:\s*["']select["']/,
+    SelectTrigger: /data-slot["']?\s*:\s*["']select-trigger["']/,
+    SelectValue: /data-slot["']?\s*:\s*["']select-value["']/,
+    SelectContent: /alignItemWithTrigger|select-content/,
+    SelectItem: /data-slot["']?\s*:\s*["']select-item["']/,
+    Tabs: /data-slot["']?\s*:\s*["']tabs["']/,
+    TabsList: /data-slot["']?\s*:\s*["']tabs-list["']/,
+    TabsTrigger: /data-slot["']?\s*:\s*["']tabs-trigger["']/,
+    Dialog: /dismissible|escape-key|dialog/,
+    DialogContent: /showCloseButton|hideOverlay|dialog-content/,
+    DialogHeader: /data-slot["']?\s*:\s*["']dialog-header["']/,
+    DialogFooter: /data-slot["']?\s*:\s*["']dialog-footer["']/,
+    DialogTitle: /data-slot["']?\s*:\s*["']dialog-title["']/,
+    DialogDescription: /data-slot["']?\s*:\s*["']dialog-description["']/,
+    Tooltip: /delayDuration|bypass/,
+    TooltipTrigger: /data-slot["']?\s*:\s*["']tooltip-trigger["']/,
+    TooltipContent: /collisionPadding|sideOffset|tooltip-content/
 };
 
 const archive = await pickArchive();
-console.log(`Reading ${archive}\n`);
+const medalVersion = await readAsarFile(archive, "package.json")
+    .then(buf => String((JSON.parse(buf.toString("utf8")) as Record<string, unknown>).version ?? "unknown"))
+    .catch(() => "unknown");
+
+const lines: string[] = [];
+const emit = (line = ""): void => {
+    lines.push(line);
+    console.log(line);
+};
+
+emit(`Reading ${archive} (Medal ${medalVersion})`);
+emit();
+
 const files = await listAsarFiles(archive);
 const chunkFiles = files.filter(file => /(^|\/)chunks\/renderer-[^/]+\.js$/.test(file));
-console.log(`Found ${chunkFiles.length} renderer chunks inside the archive.\n`);
+emit(`Found ${chunkFiles.length} renderer chunks inside the archive.`);
+emit();
 
 const byBase = new Map(chunkFiles.map(file => [file.split("/").pop()!.replace(/\.js$/, ""), file]));
 const rendererEntry = files.find(file => /(^|\/)renderer\.min\.js$/.test(file));
 if (rendererEntry) byBase.set("renderer.min", rendererEntry);
+
 const cache = new Map<string, string>();
 const load = async (file: string): Promise<string> => {
     const hit = cache.get(file);
@@ -83,13 +156,8 @@ const sources: [string, Source][] = [
     ...Object.entries(componentSources).map(([key, source]) => [key, source as Source] as [string, Source])
 ];
 
-const lines: string[] = [];
-const emit = (line = ""): void => {
-    lines.push(line);
-    console.log(line);
-};
-
 let brokenMappings = 0;
+let suspectMappings = 0;
 const reportedChunks = new Set<string>();
 
 emit("=== UI Chunk & Export Mappings ===");
@@ -108,15 +176,49 @@ for (const [label, [chunk, name]] of sources) {
     const source = await load(file);
     const exports = parseExports(source);
     const found = exports.find(info => info.exported === name);
-    if (found) continue;
-    brokenMappings++;
-    emit(`MISSING EXPORT ${label}: chunk "${chunk}" has no export "${name}".`);
-    if (reportedChunks.has(chunk)) continue;
-    reportedChunks.add(chunk);
-    emit(`    exports actually present in ${chunk}:`);
-    for (const info of exports) emit(`      ${info.exported}  =  ${snippet(source, info.local)}`);
+    if (!found) {
+        brokenMappings++;
+        emit(`MISSING EXPORT ${label}: chunk "${chunk}" has no export "${name}".`);
+        const expected = EXPECTATIONS[label];
+        if (expected) {
+            const candidate = exports.find(info => {
+                const def = findDefinition(source, info.local);
+                return def !== null && expected.test(def);
+            });
+            if (candidate) {
+                emit(`    likely replacement: "${candidate.exported}" -> ${snippet(source, candidate.local)}`);
+                continue;
+            }
+        }
+        if (reportedChunks.has(chunk)) continue;
+        reportedChunks.add(chunk);
+        if (exports.length <= 40) {
+            emit(`    exports actually present in ${chunk}:`);
+            for (const info of exports) emit(`      ${info.exported}  =  ${snippet(source, info.local)}`);
+        }
+        continue;
+    }
+
+    const expected = EXPECTATIONS[label];
+    if (expected) {
+        const def = findDefinition(source, found.local);
+        if (!def || !expected.test(def)) {
+            suspectMappings++;
+            emit(`SUSPECT EXPORT ${label}: "${chunk}#${name}" (${found.local}) does not match expected signature ${expected}.`);
+            emit(`    actual definition: ${def ?? "(definition not found)"}`);
+            const candidate = exports.find(info => {
+                const alt = findDefinition(source, info.local);
+                return alt !== null && expected.test(alt);
+            });
+            if (candidate) {
+                emit(`    likely replacement: "${candidate.exported}" -> ${snippet(source, candidate.local)}`);
+            }
+        }
+    }
 }
-if (brokenMappings === 0) emit(`All ${sources.length} UI chunk/export mappings resolved.`);
+if (brokenMappings === 0 && suspectMappings === 0) {
+    emit(`All ${sources.length} UI chunk/export mappings resolved and verified.`);
+}
 
 emit();
 emit("=== Plugin Patches (Dry Run) ===");
@@ -130,6 +232,7 @@ const matchesFind = (source: string, find: RegExp | string): boolean =>
 const isAppScript = (file: string): boolean => !/(^|\/)node_modules\//.test(file) && /\.(?:js|mjs)$/i.test(file);
 const rendererScripts = files.filter(file => isAppScript(file) && !isOverlayFile(file));
 const mainScripts = files.filter(file => !/(^|\/)node_modules\//.test(file) && /\.js$/i.test(file) && !/(^|\/)chunks\/renderer-/.test(file));
+const nodeModuleJs = files.filter(file => /(^|\/)node_modules\/.+\.js$/i.test(file));
 
 let totalPatches = 0;
 let brokenPatches = 0;
@@ -164,7 +267,10 @@ const checkRealm = async (realm: PatchRealm, candidateFiles: readonly string[]):
             continue;
         }
 
-        const singlePatcher = new SourcePatcher([{ ...plugin, patches: realm === "renderer" ? [patch] : [], mainPatches: realm === "main" ? [patch] : [] }], realm);
+        const singlePatcher = new SourcePatcher(
+            [{ ...plugin, patches: realm === "renderer" ? [patch] : [], mainPatches: realm === "main" ? [patch] : [] }],
+            realm
+        );
         for (const file of hits) {
             const result = singlePatcher.apply(await load(file));
             for (const failure of result.failures) {
@@ -173,20 +279,39 @@ const checkRealm = async (realm: PatchRealm, candidateFiles: readonly string[]):
             }
         }
     }
+
+    // For main patches, also check that `find` doesn't accidentally match node_modules/ files and fail there at runtime.
+    if (realm === "main") {
+        for (const file of nodeModuleJs) {
+            const source = await load(file);
+            for (const { plugin, patch, find } of entries) {
+                if (!matchesFind(source, find)) continue;
+                const singlePatcher = new SourcePatcher([{ ...plugin, patches: [], mainPatches: [patch] }], "main");
+                const result = singlePatcher.apply(source);
+                for (const failure of result.failures) {
+                    brokenPatches++;
+                    emit(`UNINTENDED HIT [main] ${plugin.name} matched ${file} and failed replacement: ${failure.match}`);
+                }
+            }
+        }
+    }
 };
 
 await checkRealm("main", mainScripts);
 await checkRealm("renderer", rendererScripts);
 
-if (brokenPatches === 0) emit(`All ${totalPatches} plugin patches applied cleanly.`);
+if (brokenPatches === 0) emit(`All ${totalPatches} plugin patches applied cleanly (including node_modules safety check).`);
 
 emit();
-const totalBroken = brokenMappings + brokenPatches;
-emit(
-    totalBroken === 0
-        ? "All chunk/export mappings and plugin patches resolve. Any crash is likely runtime-related; open Medal, press F12 and send the red console error."
-        : `${brokenMappings} mapping(s) and ${brokenPatches} patch(es) are out of date. Send me diagnose-report.txt.`
-);
+const totalIssues = brokenMappings + suspectMappings + brokenPatches;
+if (totalIssues === 0) {
+    emit("All chunk/export mappings and plugin patches verified. Any crash is likely runtime-related; open Medal, press F12 and send the red console error.");
+} else {
+    emit(
+        `${brokenMappings} missing mapping(s), ${suspectMappings} suspect export(s), and ${brokenPatches} patch issue(s). Send me diagnose-report.txt.`
+    );
+    process.exitCode = 1;
+}
 
 const report = join(process.cwd(), "diagnose-report.txt");
 await writeFile(report, lines.join("\n"), "utf8");

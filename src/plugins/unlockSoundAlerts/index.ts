@@ -67,14 +67,30 @@ export default definePlugin({
         }
     ],
     start() {
+        const settingsSelector = '[data-testid="settings-page-container"]';
         observer = new MutationObserver(mutations => {
+            if (document.hidden) return;
+            const settingsRoot = document.querySelector(settingsSelector);
+            if (!settingsRoot) return;
             for (const mutation of mutations) {
-                if (mutation.type === "characterData") rewriteBannerWithin(mutation.target);
-                else mutation.addedNodes.forEach(added => rewriteBannerWithin(added));
+                if (mutation.addedNodes.length === 0) continue;
+                for (const added of mutation.addedNodes) {
+                    if (added.nodeType === Node.ELEMENT_NODE) {
+                        if (!settingsRoot.contains(added)) continue;
+                        if ((added.textContent ?? "").includes(BANNER_PREFIX)) {
+                            rewriteBannerWithin(added);
+                        }
+                    } else if (added.nodeType === Node.TEXT_NODE && settingsRoot.contains(added)) {
+                        rewriteBannerTextNode(added as Text);
+                    }
+                }
             }
         });
-        observer.observe(document, { childList: true, subtree: true, characterData: true });
-        if (document.documentElement) rewriteBannerWithin(document.documentElement);
+        observer.observe(document.body ?? document.documentElement ?? document, { childList: true, subtree: true });
+        const initialSettings = document.querySelector(settingsSelector);
+        if (initialSettings && (initialSettings.textContent ?? "").includes(BANNER_PREFIX)) {
+            rewriteBannerWithin(initialSettings);
+        }
 
         pressHandler = (event: Event) => {
             const button = isSoundBannerButton(event.target);
@@ -84,7 +100,8 @@ export default definePlugin({
             event.stopImmediatePropagation();
 
             if (event.type === "click") {
-                const mepluhNav = Array.from(document.querySelectorAll<HTMLElement>("div")).find(
+                const scope = document.querySelector(settingsSelector) ?? document;
+                const mepluhNav = Array.from(scope.querySelectorAll<HTMLElement>("div.cursor-pointer")).find(
                     el => el.childElementCount === 0 && el.textContent?.trim() === "Mepluh"
                 );
                 mepluhNav?.click();

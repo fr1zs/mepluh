@@ -1,4 +1,5 @@
-import type { OptionValue, PluginOption, SelectOption } from "@shared/options";
+import { formatKeybind, serializeKeyEvent } from "@shared/keybinds";
+import type { KeybindOption, OptionValue, PluginOption, SelectOption } from "@shared/options";
 import { medalUi } from "../../medal/components";
 import type { MedalNode } from "../../medal/types";
 
@@ -12,6 +13,7 @@ interface OptionRowProps {
 const StringControl = ({ value, onCommit }: { readonly value: string; readonly onCommit: (value: string) => void }) => {
     const { React, components } = medalUi();
     const [draft, setDraft] = React.useState(value);
+    React.useEffect(() => setDraft(value), [value]);
     return (
         <components.InputGroup className="w-60">
             <components.InputGroupInput
@@ -27,6 +29,7 @@ const StringControl = ({ value, onCommit }: { readonly value: string; readonly o
 const TextControl = ({ value, onCommit }: { readonly value: string; readonly onCommit: (value: string) => void }) => {
     const { React, components } = medalUi();
     const [draft, setDraft] = React.useState(value);
+    React.useEffect(() => setDraft(value), [value]);
     return (
         <components.Textarea
             value={draft}
@@ -62,6 +65,76 @@ const SelectControl = ({ option, value, onChange }: { readonly option: SelectOpt
     );
 };
 
+const KeybindControl = ({ option, value, onChange }: { readonly option: KeybindOption; readonly value: string; readonly onChange: (value: string) => void }) => {
+    const { React, components } = medalUi();
+    const { Button } = components;
+    const [recording, setRecording] = React.useState(false);
+
+    React.useEffect(() => {
+        if (!recording) return;
+        document.documentElement.dataset.mepluhKeybindRecording = "true";
+        if (document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+        }
+        const onKeyDown = (event: KeyboardEvent): void => {
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+            if (event.key === "Escape") {
+                setRecording(false);
+                return;
+            }
+            if ((event.key === "Backspace" || event.key === "Delete") && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+                onChange("");
+                setRecording(false);
+                return;
+            }
+            const serialized = serializeKeyEvent(event);
+            if (!serialized) return;
+            onChange(serialized);
+            setRecording(false);
+        };
+        const onBlur = (): void => setRecording(false);
+        window.addEventListener("keydown", onKeyDown, true);
+        window.addEventListener("blur", onBlur);
+        return () => {
+            delete document.documentElement.dataset.mepluhKeybindRecording;
+            window.removeEventListener("keydown", onKeyDown, true);
+            window.removeEventListener("blur", onBlur);
+        };
+    }, [recording, onChange]);
+
+    const isDefault = value === option.default;
+
+    return (
+        <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+            <Button
+                variant={recording ? "brand" : "secondary"}
+                size="sm"
+                title={recording ? "Press any key combo (Esc to cancel, Backspace to unbind)" : "Click to change hotkey"}
+                onClick={() => setRecording(prev => !prev)}
+            >
+                <span style={{ fontFamily: "monospace", minWidth: "92px", textAlign: "center", display: "inline-block" }}>
+                    {recording ? "Press key…" : formatKeybind(value)}
+                </span>
+            </Button>
+            {!isDefault && (
+                <Button
+                    variant="secondary"
+                    size="sm"
+                    title={`Reset to ${formatKeybind(option.default)}`}
+                    onClick={() => {
+                        setRecording(false);
+                        onChange(option.default);
+                    }}
+                >
+                    Reset
+                </Button>
+            )}
+        </div>
+    );
+};
+
 const controlFor = (option: PluginOption, value: OptionValue, onChange: (value: OptionValue) => void): MedalNode => {
     const { Handler, Switch } = medalUi().components;
     switch (option.type) {
@@ -73,6 +146,8 @@ const controlFor = (option: PluginOption, value: OptionValue, onChange: (value: 
             return <StringControl value={String(value)} onCommit={onChange} />;
         case "text":
             return <TextControl value={String(value)} onCommit={onChange} />;
+        case "keybind":
+            return <KeybindControl option={option} value={String(value)} onChange={onChange} />;
     }
 };
 

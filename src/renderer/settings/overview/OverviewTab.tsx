@@ -17,6 +17,11 @@ const THREE_COL_GRID = {
     gridTemplateColumns: "repeat(3, minmax(0, 1fr))"
 } as const;
 
+const TWO_COL_GRID = {
+    display: "grid",
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))"
+} as const;
+
 const Hero = ({ enabled, total }: { readonly enabled: number; readonly total: number }) => {
     const { Badge, Icon } = medalUi().components;
     return (
@@ -59,10 +64,37 @@ const QuickToggle = ({ manager, plugin }: { readonly manager: RendererPluginMana
     );
 };
 
-export const createOverviewTab = ({ plugins: manager }: SettingsContext) => () => {
+const TrayArrowIcon = ({ direction }: { readonly direction: "up" | "down" }) => (
+    <svg
+        width={18}
+        height={18}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        style={{ flexShrink: 0 }}
+    >
+        <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+        {direction === "up" ? (
+            <>
+                <path d="M12 15V4" />
+                <path d="M7 9l5-5 5 5" />
+            </>
+        ) : (
+            <>
+                <path d="M12 4v11" />
+                <path d="M7 10l5 5 5-5" />
+            </>
+        )}
+    </svg>
+);
+
+export const createOverviewTab = ({ plugins: manager, themes }: SettingsContext) => () => {
     usePluginManager(manager);
-    const { React, components } = medalUi();
-    const { Section, SectionTitle } = components;
+    const { React, components, toast } = medalUi();
+    const { Section, SectionTitle, Description, Button } = components;
     const [report] = useAsync(() => MepluhNative.patchReport(), []);
     const enabled = manager.plugins.filter(plugin => manager.settingsOf(plugin).enabled);
     const failures = report.status === "ready" ? report.value.entries.filter(entry => entry.status === "failed").length : "…";
@@ -161,6 +193,46 @@ export const createOverviewTab = ({ plugins: manager }: SettingsContext) => () =
                 }
               : undefined;
 
+    const collectMepluhLocalStorage = (): Record<string, string> => {
+        const out: Record<string, string> = {};
+        try {
+            for (let i = 0; i < window.localStorage.length; i++) {
+                const key = window.localStorage.key(i);
+                if (!key || !key.startsWith("mepluh-")) continue;
+                const value = window.localStorage.getItem(key);
+                if (value !== null) out[key] = value;
+            }
+        } catch {}
+        return out;
+    };
+
+    const handleExportBackup = async () => {
+        try {
+            const saved = await MepluhNative.settings.exportBackup(collectMepluhLocalStorage());
+            if (saved) toast({ variant: "success", title: "Settings backup exported" });
+        } catch (error) {
+            toast({ variant: "error", title: error instanceof Error ? error.message : String(error) });
+        }
+    };
+
+    const handleImportBackup = async () => {
+        try {
+            const result = await MepluhNative.settings.importBackup();
+            if (!result.imported) return;
+            if (result.localStorage) {
+                try {
+                    for (const [key, value] of Object.entries(result.localStorage)) {
+                        if (key.startsWith("mepluh-")) window.localStorage.setItem(key, value);
+                    }
+                } catch {}
+            }
+            await themes.refresh();
+            toast({ variant: "success", title: "Settings imported — relaunch Medal to apply all plugin changes" });
+        } catch (error) {
+            toast({ variant: "error", title: error instanceof Error ? error.message : String(error) });
+        }
+    };
+
     return (
         <TabPage icon="settings-filled" title={MOD_NAME} description="Overview, quick actions and the toggles you reach for most.">
             <Hero enabled={enabled.length} total={manager.plugins.length} />
@@ -196,6 +268,21 @@ export const createOverviewTab = ({ plugins: manager }: SettingsContext) => () =
                     .map(plugin => (
                         <QuickToggle key={plugin.name} manager={manager} plugin={plugin} />
                     ))}
+            </Section>
+            <Section header={<SectionTitle>Settings Backup &amp; Restore</SectionTitle>}>
+                <Description>
+                    Export all plugin settings, hotkeys, enabled &amp; local themes, custom accent color, Custom CSS, and saved preferences into one JSON file — or import a backup to restore everything.
+                </Description>
+                <div className="gap-2" style={TWO_COL_GRID}>
+                    <Button variant="secondary" size="lg" className="w-full justify-start gap-2" onClick={() => void handleExportBackup()}>
+                        <TrayArrowIcon direction="up" />
+                        <span className="truncate">Export Settings</span>
+                    </Button>
+                    <Button variant="secondary" size="lg" className="w-full justify-start gap-2" onClick={() => void handleImportBackup()}>
+                        <TrayArrowIcon direction="down" />
+                        <span className="truncate">Import Settings</span>
+                    </Button>
+                </div>
             </Section>
         </TabPage>
     );

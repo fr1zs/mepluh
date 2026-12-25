@@ -1,9 +1,9 @@
-import { app, BrowserWindow, ipcMain, net, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, net, shell } from "electron";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
     IpcChannel,
     type ChangelogCommit,
@@ -407,6 +407,119 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes, over
 
     ipcMain.handle(IpcChannel.SettingsSet, (_event, plugin: string, settings: PluginSettings) => store.update(plugin, settings));
 
+    ipcMain.handle(IpcChannel.SettingsExport, async (event, localState?: Readonly<Record<string, string>>): Promise<boolean> => {
+        const win = BrowserWindow.fromWebContents(event.sender);
+        const dateStamp = new Date().toISOString().slice(0, 10);
+        const dialogOptions = {
+            title: "Export Mepluh Settings Backup",
+            defaultPath: `mepluh-backup-${dateStamp}.json`,
+            filters: [{ name: "Mepluh Backup (JSON)", extensions: ["json"] }]
+        };
+        const result = win ? await dialog.showSaveDialog(win, dialogOptions) : await dialog.showSaveDialog(dialogOptions);
+        if (result.canceled || !result.filePath) return false;
+
+        const customCss = existsSync(paths.customCss) ? readFileSync(paths.customCss, "utf8") : "";
+        const localThemes: Record<string, string> = {};
+        if (existsSync(paths.themes)) {
+            for (const entry of readdirSync(paths.themes, { withFileTypes: true })) {
+                if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".css")) continue;
+                try {
+                    localThemes[entry.name] = readFileSync(join(paths.themes, entry.name), "utf8");
+                } catch {}
+            }
+        }
+
+        const sanitizedLocalStorage: Record<string, string> = {};
+        if (localState && typeof localState === "object") {
+            for (const [key, value] of Object.entries(localState)) {
+                if (key.startsWith("mepluh-") && typeof value === "string") {
+                    sanitizedLocalStorage[key] = value;
+                }
+            }
+        }
+
+        const payload = {
+            version: 2,
+            exportedAt: new Date().toISOString(),
+            settings: store.current,
+            customCss,
+            localThemes,
+            localStorage: sanitizedLocalStorage
+        };
+        writeFileSync(result.filePath, JSON.stringify(payload, null, 2), "utf8");
+        return true;
+    });
+
+    ipcMain.handle(
+        IpcChannel.SettingsImport,
+        async (event): Promise<{ readonly imported: boolean; readonly localStorage?: Readonly<Record<string, string>> }> => {
+            const win = BrowserWindow.fromWebContents(event.sender);
+            const dialogOptions = {
+                title: "Import Mepluh Settings Backup",
+                properties: ["openFile" as const],
+                filters: [{ name: "Mepluh Backup (JSON)", extensions: ["json"] }]
+            };
+            const result = win ? await dialog.showOpenDialog(win, dialogOptions) : await dialog.showOpenDialog(dialogOptions);
+            if (result.canceled || !result.filePaths[0]) return { imported: false };
+
+            const raw = readFileSync(result.filePaths[0], "utf8");
+            const parsed = JSON.parse(raw) as {
+                readonly settings?: Partial<typeof store.current>;
+                readonly customCss?: unknown;
+                readonly localThemes?: unknown;
+                readonly localStorage?: unknown;
+            };
+            const isRecord = (value: unknown): value is Record<string, unknown> =>
+                typeof value === "object" && value !== null && !Array.isArray(value);
+            if (
+                !isRecord(parsed) ||
+                (!isRecord(parsed.settings) && typeof parsed.customCss !== "string" && !isRecord(parsed.localThemes) && !isRecord(parsed.localStorage))
+            ) {
+                throw new Error("Invalid Mepluh backup file.");
+            }
+
+            if (isRecord(parsed.settings)) {
+                store.replaceAll(parsed.settings as Partial<typeof store.current>);
+            }
+            if (typeof parsed.customCss === "string") {
+                mkdirSync(paths.data, { recursive: true });
+                writeFileSync(paths.customCss, parsed.customCss, "utf8");
+                runtime.broadcast("CustomCSS", "updated", parsed.customCss);
+            }
+            if (isRecord(parsed.localThemes)) {
+                mkdirSync(paths.themes, { recursive: true });
+                for (const [rawName, css] of Object.entries(parsed.localThemes)) {
+                    const safeName = basename(rawName);
+                    if (
+                        !safeName ||
+                        safeName !== rawName ||
+                        rawName.includes("..") ||
+                        rawName.includes("/") ||
+                        rawName.includes("\\") ||
+                        rawName.includes(":") ||
+                        !safeName.toLowerCase().endsWith(".css") ||
+                        typeof css !== "string"
+                    ) {
+                        continue;
+                    }
+                    writeFileSync(join(paths.themes, safeName), css, "utf8");
+                }
+            }
+
+            const restoredLocalStorage: Record<string, string> = {};
+            if (isRecord(parsed.localStorage)) {
+                for (const [key, value] of Object.entries(parsed.localStorage)) {
+                    if (key.startsWith("mepluh-") && typeof value === "string") {
+                        restoredLocalStorage[key] = value;
+                    }
+                }
+            }
+
+            runtime.broadcastCore(IpcChannel.ThemesChanged);
+            return { imported: true, localStorage: restoredLocalStorage };
+        }
+    );
+
     ipcMain.handle(IpcChannel.Relaunch, () => {
         app.relaunch();
         app.exit(0);
@@ -507,7 +620,7 @@ export const registerIpcBridge = ({ paths, store, runtime, patches, themes, over
 
         const child = spawn(
             "cmd.exe",
-            ["/c", "start", '"Mepluh Updater"', "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", updaterScript],
+            ["/c", "start", '"Mepluh Updater"', "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", `"${updaterScript}"`],
             { cwd: tmpdir(), detached: true, stdio: "ignore", windowsVerbatimArguments: true }
         );
         child.unref();

@@ -1,5 +1,5 @@
 import { Logger } from "@shared/logger";
-import type { ThemeMeta, ThemeSettings } from "@shared/themes";
+import { normalizeHexColor, type ThemeMeta, type ThemeSettings } from "@shared/themes";
 import { scheduleOverlayThemeSync } from "./overlayTheme";
 import { styles } from "./styleRegistry";
 
@@ -9,6 +9,39 @@ const log = new Logger("themes");
 
 const localStyleId = (id: string): string => `theme:${id}`;
 const onlineStyleId = (link: string): string => `theme-online:${link}`;
+const ACCENT_STYLE_ID = "theme:accent-override";
+
+const ACCENT_STEPS = [
+    [50, 14, "#ffffff"],
+    [100, 28, "#ffffff"],
+    [200, 46, "#ffffff"],
+    [300, 64, "#ffffff"],
+    [400, 84, "#ffffff"],
+    [500, 100, "#000000"],
+    [600, 84, "#000000"],
+    [700, 68, "#000000"],
+    [800, 54, "#000000"],
+    [900, 42, "#000000"],
+    [950, 26, "#000000"]
+] as const;
+
+const buildAccentCss = (hex: string): string => {
+    const scaleLines = ACCENT_STEPS.map(([step, ratio, target]) =>
+        ratio === 100
+            ? `    --color-brand-primary-${step}: ${hex} !important;`
+            : `    --color-brand-primary-${step}: color-mix(in oklab, ${hex} ${ratio}%, ${target}) !important;`
+    );
+    return [
+        ":root, :host {",
+        `    --ctp-accent: ${hex} !important;`,
+        ...scaleLines,
+        `    --color-content-type-clip: ${hex} !important;`,
+        "}",
+        "::selection {",
+        `    background-color: color-mix(in oklab, ${hex} 35%, transparent) !important;`,
+        "}"
+    ].join("\n");
+};
 
 export class ThemeManager {
     private readonly listeners = new Set<() => void>();
@@ -34,6 +67,10 @@ export class ThemeManager {
         return this.settings.links;
     }
 
+    public get accentColor(): string | undefined {
+        return this.settings.accentColor;
+    }
+
     public readonly subscribe = (listener: () => void): (() => void) => {
         this.listeners.add(listener);
         return () => this.listeners.delete(listener);
@@ -53,6 +90,7 @@ export class ThemeManager {
     }
 
     public async refresh(): Promise<void> {
+        this.settings = MepluhNative.settings.get().themes;
         this.catalogue = await MepluhNative.themes.list();
         await this.applyAll();
     }
@@ -66,6 +104,23 @@ export class ThemeManager {
         await this.save({ ...this.settings, links });
     }
 
+    public previewAccentColor(color: string | undefined): void {
+        const normalized = normalizeHexColor(color);
+        if (normalized) {
+            this.apply(ACCENT_STYLE_ID, buildAccentCss(normalized));
+        } else {
+            this.remove(ACCENT_STYLE_ID);
+        }
+    }
+
+    public async setAccentColor(color: string | undefined): Promise<void> {
+        const normalized = normalizeHexColor(color);
+        const next: ThemeSettings = normalized
+            ? { enabled: this.settings.enabled, links: this.settings.links, accentColor: normalized }
+            : { enabled: this.settings.enabled, links: this.settings.links };
+        await this.save(next);
+    }
+
     private async save(next: ThemeSettings): Promise<void> {
         await MepluhNative.themes.setSettings(next);
         this.settings = MepluhNative.settings.get().themes;
@@ -74,10 +129,20 @@ export class ThemeManager {
 
     private async applyAll(): Promise<void> {
         const local = this.catalogue.filter(theme => this.isEnabled(theme)).map(theme => theme.id);
-        const wanted = new Set([...local.map(localStyleId), ...this.settings.links.map(onlineStyleId)]);
+        const accent = normalizeHexColor(this.settings.accentColor);
+        const wanted = new Set([
+            ...local.map(localStyleId),
+            ...this.settings.links.map(onlineStyleId),
+            ...(accent ? [ACCENT_STYLE_ID] : [])
+        ]);
         [...this.applied].filter(id => !wanted.has(id)).forEach(id => this.remove(id));
         this.notify();
         await Promise.all([...local.map(id => this.applyLocal(id)), ...this.settings.links.map(link => this.applyOnline(link))]);
+        if (accent) {
+            // Re-apply last so it overrides any newly mounted theme <style> element
+            this.remove(ACCENT_STYLE_ID);
+            this.apply(ACCENT_STYLE_ID, buildAccentCss(accent));
+        }
         this.notify();
         scheduleOverlayThemeSync();
     }

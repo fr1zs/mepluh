@@ -1,6 +1,7 @@
 import type { PluginDefinition } from "@shared/plugin";
 import arrowSeek from "./arrowSeek";
 import autoReinject from "./autoReinject";
+import compactLibrary from "./compactLibrary";
 import customCss from "./customCss";
 import desktopGameDetect from "./desktopGameDetect";
 import devTools from "./devTools";
@@ -31,6 +32,7 @@ export const plugins: readonly PluginDefinition[] = [
     featureFlags,
     customCss,
     windowEffects,
+    compactLibrary,
     richPresence,
     unlockSoundAlerts,
     videoZoom,

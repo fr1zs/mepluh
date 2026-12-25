@@ -15,6 +15,7 @@ const UPDATE_BADGE_STYLE_ID = "mepluh-update-badge-style";
 let badgeObserver: MutationObserver | undefined;
 let badgeRafId: number | undefined;
 let unsubscribeUpdate: (() => void) | undefined;
+let visibilityHandler: (() => void) | undefined;
 let isSyncingBadges = false;
 
 const injectBadgeStyle = (): void => {
@@ -95,6 +96,7 @@ const syncUpdateBadges = (available: boolean): void => {
             removeBadgeElements();
             return;
         }
+        if (document.hidden) return;
 
         injectBadgeStyle();
 
@@ -115,20 +117,28 @@ const syncUpdateBadges = (available: boolean): void => {
             }
         }
 
-        // 2. "Update" pill badge on the Mepluh item in the Settings sidebar
-        const sidebarCandidates = document.querySelectorAll<HTMLElement>('a[href*="/settings/mepluh"], div.cursor-pointer');
-        for (const el of sidebarCandidates) {
-            const isMepluhItem =
-                el.getAttribute("href")?.endsWith("/settings/mepluh") ||
-                Array.from(el.childNodes).some(
-                    node => node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? "").trim() === MOD_NAME
-                );
-            if (!isMepluhItem) continue;
-            if (!el.querySelector(`[${MEPLUH_TAB_BADGE_ATTR}="true"]`)) {
-                const badge = document.createElement("span");
-                badge.setAttribute(MEPLUH_TAB_BADGE_ATTR, "true");
-                badge.textContent = "Update";
-                el.appendChild(badge);
+        // 2. "Update" pill badge on the Mepluh item in the Settings sidebar (only when Settings is open)
+        const settingsContainer = document.querySelector<HTMLElement>('[data-testid="settings-page-container"]');
+        const isSettingsRoute =
+            settingsContainer !== null ||
+            window.location.pathname.includes("/settings") ||
+            window.location.hash.includes("/settings");
+        if (isSettingsRoute) {
+            const scope: ParentNode = settingsContainer ?? document;
+            const sidebarCandidates = scope.querySelectorAll<HTMLElement>('a[href*="/settings/mepluh"], div.cursor-pointer');
+            for (const el of sidebarCandidates) {
+                const isMepluhItem =
+                    el.getAttribute("href")?.endsWith("/settings/mepluh") ||
+                    Array.from(el.childNodes).some(
+                        node => node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? "").trim() === MOD_NAME
+                    );
+                if (!isMepluhItem) continue;
+                if (!el.querySelector(`[${MEPLUH_TAB_BADGE_ATTR}="true"]`)) {
+                    const badge = document.createElement("span");
+                    badge.setAttribute(MEPLUH_TAB_BADGE_ATTR, "true");
+                    badge.textContent = "Update";
+                    el.appendChild(badge);
+                }
             }
         }
     } finally {
@@ -178,23 +188,54 @@ export default definePlugin({
             updateAvailable = MepluhNative.isUpdateAvailable();
         } catch {}
 
-        unsubscribeUpdate = MepluhNative.onUpdateAvailableChanged(available => {
-            updateAvailable = available;
-            syncUpdateBadges(updateAvailable);
-        });
-
         const scheduleBadgeSync = (mutations?: readonly MutationRecord[]): void => {
-            if (!updateAvailable || badgeRafId !== undefined) return;
+            if (!updateAvailable || document.hidden || badgeRafId !== undefined) return;
             if (mutations && !mutations.some(m => m.addedNodes.length > 0 || m.removedNodes.length > 0)) return;
             badgeRafId = requestAnimationFrame(() => {
                 badgeRafId = undefined;
-                if (updateAvailable) syncUpdateBadges(true);
+                if (updateAvailable && !document.hidden) syncUpdateBadges(true);
             });
         };
 
-        badgeObserver = new MutationObserver(scheduleBadgeSync);
-        badgeObserver.observe(document, { childList: true, subtree: true });
-        if (document.documentElement) syncUpdateBadges(updateAvailable);
+        const detachBadgeObserver = (): void => {
+            if (badgeRafId !== undefined) {
+                cancelAnimationFrame(badgeRafId);
+                badgeRafId = undefined;
+            }
+            badgeObserver?.disconnect();
+            badgeObserver = undefined;
+            if (visibilityHandler) {
+                document.removeEventListener("visibilitychange", visibilityHandler);
+                visibilityHandler = undefined;
+            }
+        };
+
+        const attachBadgeObserver = (): void => {
+            if (!badgeObserver) {
+                badgeObserver = new MutationObserver(scheduleBadgeSync);
+                badgeObserver.observe(document, { childList: true, subtree: true });
+            }
+            if (!visibilityHandler) {
+                visibilityHandler = () => {
+                    if (updateAvailable && !document.hidden) scheduleBadgeSync();
+                };
+                document.addEventListener("visibilitychange", visibilityHandler);
+            }
+        };
+
+        const applyUpdateState = (available: boolean): void => {
+            updateAvailable = available;
+            if (available) {
+                attachBadgeObserver();
+                if (document.documentElement) syncUpdateBadges(true);
+            } else {
+                detachBadgeObserver();
+                removeBadgeElements();
+            }
+        };
+
+        unsubscribeUpdate = MepluhNative.onUpdateAvailableChanged(applyUpdateState);
+        applyUpdateState(updateAvailable);
     },
     stop() {
         if (badgeRafId !== undefined) {
@@ -203,6 +244,10 @@ export default definePlugin({
         }
         badgeObserver?.disconnect();
         badgeObserver = undefined;
+        if (visibilityHandler) {
+            document.removeEventListener("visibilitychange", visibilityHandler);
+            visibilityHandler = undefined;
+        }
         unsubscribeUpdate?.();
         unsubscribeUpdate = undefined;
         removeBadgeElements();
